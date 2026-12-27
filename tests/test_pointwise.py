@@ -118,6 +118,7 @@ def test_a_lost_part_of_the_inelastic_reaction_comes_from_the_levels():
     assert changed
     (e, v), (x, y) = (tool.sections(part, {4})[4] for part in (lines, fixed))
     assert tool.value_at(e, x, y) == pytest.approx(v, rel=1e-3, abs=1e-6)
+    assert x[-1] == tool.sections(lines, {1})[1][0][-1]  # to the highest energy
     # only this reaction is different
     others = [part[(part[:, 70:75] != np.frombuffer(b" 3  4", np.uint8)).any(axis=1)] for part in (lines, fixed)]
     assert np.array_equal(*others)

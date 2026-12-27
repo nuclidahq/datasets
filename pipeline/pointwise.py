@@ -241,7 +241,8 @@ def complete_inelastic(lines):
     e, wanted = sum_of(found, LEVELS)
     if largest_error(e, value_at(e, *found[INELASTIC_MT]), wanted)[0] <= BALANCE:
         return lines, False
-    e, wanted = trim(e, wanted)
+    start = np.flatnonzero(e == trim(e, wanted)[0][0])[0]  # to the highest energy, also if it is zero there
+    e, wanted = e[start:], wanted[start:]
     place = np.flatnonzero((lines[:, 70:75] == np.frombuffer(b" 3  4", np.uint8)).all(axis=1))
     head, table = (lines[k].tobytes().decode("ascii") for k in place[:2])
     values = "".join(number(x) for pair in zip(e.tolist(), wanted.tolist()) for x in pair)

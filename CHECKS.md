@@ -37,7 +37,7 @@ ENDF-6, stops the release.
 | Slow neutrons | 1/v law | Reactions that give energy are proportional to 1/v below 0.0001 eV (0 K) | `one_over_v` |
 | Slow neutrons | Elastic below 0.0001 eV | The elastic cross section is constant below 0.0001 eV (0 K) | `slow_elastic` |
 | Temperature | Doppler broadening | Elastic, fission and (n,γ) agree with a separate calculation of the broadening from the data at 0 K, at 36 energies and the 12 highest resonances (2 %) | `doppler` |
-| Temperature | Resonance integral | The resonance integral of fission and (n,γ) from 0.5 eV to 0.1 MeV does not change with the temperature (2 %) | `resonance_integral` |
+| Temperature | Resonance integral | The resonance integral of fission and (n,γ), from the lowest point between 0.1 and 5 eV to 0.1 MeV, does not change with the temperature (2 %) | `resonance_integral` |
 | Temperature | Resonance peaks | The highest resonance of (n,γ) does not increase with the temperature (0.5 %) | `peaks_fall` |
 | Temperature | Integral over 1 MeV | The integral of each reaction over 1 MeV does not change with the temperature (0.5 %) | `fast_same` |
 | Fast neutrons | Total at 14 MeV | The total agrees with a black disc of the size of the nucleus, 2π(R + ƛ)² with R = 1.4 A^(1/3) fm (30 %, from A = 20) | `fast_total` |

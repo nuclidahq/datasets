@@ -130,6 +130,23 @@ def test_the_broadening_is_the_formula_of_the_textbooks():
         assert checks.broaden(x, e, 1 / np.sqrt(e), AWR, 600) == pytest.approx(1 / math.sqrt(x), rel=1e-3)
 
 
+def test_the_integral_of_a_table_that_ends_before_the_limit():
+    e, v = np.array([1.0, 2.0, 3.0]), np.array([1.0, 1.0, 1.0])
+    assert checks.integral(e, v, 0.5, 10) == pytest.approx(2)
+    assert checks.integral(e, v, 1.5, 2.5) == pytest.approx(1)
+
+
+def test_the_valley_is_not_in_a_resonance():
+    e = np.geomspace(1e-5, 1e3, 20001)
+    assert 0.55 < checks.valley(e, 1 / np.sqrt(e) + 1e3 / (1 + ((e - 0.46) / 0.05) ** 2) * (e < 0.6)) <= 5
+
+
+def test_the_q_value_of_a_sum_is_that_of_its_first_level(built):
+    data = next(built[2].glob("*-0K-*-endf/Mn55.endf")).read_bytes()
+    f = checks.read("Mn55", data)
+    assert f.q[4][1] == max(f.q[mt][1] for mt in checks.LEVELS & f.q.keys()) < 0
+
+
 def test_neighbours():
     energy = {"Co59": (27059, 0, {102: 7.492e6}), "Co60": (27060, 0, {16: -7.492e6, 102: 9.3e6}), "Co61": (27061, 0, {16: -8e6}),
               "Co58m": (27058, 1, {102: 1e6}), "Fe56": (26056, 0, {102: 7.6e6})}

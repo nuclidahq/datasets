@@ -90,8 +90,7 @@ def read(name: str, data: bytes) -> File:
     q = {int(lines[k, 72:75].tobytes()): tuple(numbers(lines[k + 1:k + 2])[:2].tolist()) for k in np.flatnonzero(first)}
     for mt, parts in SUMS.items():  # NJOY writes 0 for the sums that it makes
         if mt in q and parts & q.keys():
-            largest = max(q[part] for part in parts & q.keys())
-            q[mt] = q[mt][0] or largest[0], q[mt][1] or largest[1]
+            q[mt] = tuple(q[mt][k] or max(q[part][k] for part in parts & q.keys()) for k in (0, 1))
     return File(name, float(four[0]), round(one[0]), int(two[3]), float(one[1]), float(three[1]),
                 float(numbers(lines[resonance[2:3]])[1]) if len(resonance) > 2 else LIGHTEST, q, sections(lines, set(range(1, 1000))))
 
@@ -127,7 +126,8 @@ def worst(e, value, wanted, limit):
 
 def integral(e, v, low, high, power=0):
     """the integral of v E^power from low to high"""
-    x = np.concatenate([[low], e[(e > low) & (e < high)], [high]])
+    ends = [x for x in (np.nextafter(e[0], 0), np.nextafter(e[-1], np.inf)) if low < x < high]  # zero from here
+    x = np.unique(np.concatenate([[low], e[(e > low) & (e < high)], ends, [high]]))
     y = value_at(x, e, v)
     middle = (x[1:] * x[:-1]) ** (power / 2) if power else 1
     return float(((y[1:] + y[:-1]) / 2 * np.diff(x) * middle).sum())
@@ -158,6 +158,12 @@ def doppler_range(file: File) -> float:
     if file.resonances > 2 * LIGHTEST:
         limits.append(file.resonances)
     return 0.8 * min(limits)
+
+
+def valley(e, v) -> float:
+    """the energy from 0.1 to 5 eV where the cross section is the lowest, compared with 1/v: not in a resonance"""
+    x = np.concatenate([[0.1], e[(e > 0.1) & (e < 5)], [5]])
+    return float(x[np.argmin(value_at(x, e, v) * np.sqrt(x))])
 
 
 def slope(e, v, low, high):
@@ -389,12 +395,13 @@ def resonance_integral(files):
     for mt in (18, 102):
         if mt not in files[0].xs or files[0].xs[mt][0][0] > LIGHTEST * 1.001:
             continue
-        cold = integral(*files[0].xs[mt], 0.5, high, -1)
+        low = valley(*files[0].xs[mt])
+        cold = integral(*files[0].xs[mt], low, high, -1)
         if cold < BALANCE_MIN:
             continue
         found = True
         for t, f in files.items():
-            warm = integral(*f.xs[mt], 0.5, high, -1)
+            warm = integral(*f.xs[mt], low, high, -1)
             if abs(warm / cold - 1) > 0.02:
                 problems.append(f"MT={mt}, {t:g} K: {warm / cold - 1:+.1%}")
     return problems if found else None
@@ -404,9 +411,10 @@ def peaks_fall(files):
     top, before, problems = doppler_range(files[0]), None, []
     if files[0].resonances <= 10 or 102 not in files[0].xs:
         return None
+    low = valley(*files[0].xs[102])
     for t, f in files.items():
         e, v = f.xs[102]
-        highest = v[(e > 1) & (e < top)].max(initial=0)
+        highest = v[(e > low) & (e < top)].max(initial=0)
         if before is not None and highest > before[1] * 1.005:
             problems.append(f"{highest:.4g} b at {t:g} K, but {before[1]:.4g} b at {before[0]:g} K")
         before = t, highest
@@ -519,8 +527,8 @@ CHECKS = [
     Check(SLOW, "Elastic below 0.0001 eV", "The elastic cross section is constant below 0.0001 eV (0 K)", slow_elastic),
     Check(HEAT, "Doppler broadening", "Elastic, fission and (n,γ) agree with a separate calculation of the broadening from the "
           "data at 0 K, at 36 energies and the 12 highest resonances (2 %)", doppler),
-    Check(HEAT, "Resonance integral", "The resonance integral of fission and (n,γ) from 0.5 eV to 0.1 MeV does not change with "
-          "the temperature (2 %)", resonance_integral),
+    Check(HEAT, "Resonance integral", "The resonance integral of fission and (n,γ), from the lowest point between 0.1 and 5 eV "
+          "to 0.1 MeV, does not change with the temperature (2 %)", resonance_integral),
     Check(HEAT, "Resonance peaks", "The highest resonance of (n,γ) does not increase with the temperature (0.5 %)", peaks_fall),
     Check(HEAT, "Integral over 1 MeV", "The integral of each reaction over 1 MeV does not change with the temperature (0.5 %)",
           fast_same),
