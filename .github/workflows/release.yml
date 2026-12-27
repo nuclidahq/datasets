@@ -1,11 +1,13 @@
 # Makes the release of one library when its tag is pushed, for example jeff40-pointwise-v2. It runs the script of the library
 # on Linux, macOS and Windows, the same as on your computer, and stops if they do not give the same data.
 #
-# A manual start is a test: it does the same, but it does not publish. The files are in the artifact "release" of the run.
+# Each push to main is a test with JEFF-4.0, and a manual start is a test with any library. A test does the same, but it does
+# not publish. The files are in the artifact "release" of the run.
 name: release
 
 on:
   push:
+    branches: [main]
     tags: ["*-pointwise-v*"]
   workflow_dispatch:
     inputs:
@@ -17,6 +19,11 @@ on:
 
 permissions:
   contents: read
+
+# a new push to main stops the test of the push before it. A release is never stopped
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.library }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 jobs:
   build:
@@ -36,7 +43,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - name: Find the library
         env:
-          TEST: ${{ inputs.library }}  # empty for a tag
+          TEST: ${{ inputs.library || (github.ref_type == 'branch' && 'jeff40' || '') }}  # empty for a release
         run: |
           library="pointwise/${TEST:-${GITHUB_REF_NAME%-pointwise-v*}}"
           release=$(uv run --locked python -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["LIBRARY"].release)' "libraries/$library.py" | tr -d '\r')
@@ -85,7 +92,7 @@ jobs:
           cmp sums/sums-ubuntu-latest/SHA256SUMS-tar sums/sums-windows-latest/SHA256SUMS-tar
 
   publish:
-    if: github.event_name == 'push'  # only for a tag
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: compare
     runs-on: ubuntu-latest
     timeout-minutes: 60

@@ -131,9 +131,11 @@ gunzip -c jeff40-pointwise-293K-v2-endf.tar.gz | sha256sum
 | `pipeline/` | the code shared by all libraries |
 | `tests/` | run with `uv run --group report pytest` |
 
-To publish new data, increase `version` in the script. First test the release: start the
-[release workflow](.github/workflows/release.yml) by hand on the Actions page. It does everything except publish, and keeps
-the files for 3 days. Then push a tag with the name of the release:
+The [release workflow](.github/workflows/release.yml) can test a release: it does everything except publish, and keeps the
+files for 3 days. It does this for JEFF-4.0 at each push to `main`. For the other libraries, start it by hand on the Actions
+page.
+
+To publish new data, increase `version` in the script, test the release, and push a tag with the name of the release:
 
 ```bash
 git tag jeff40-pointwise-v2
