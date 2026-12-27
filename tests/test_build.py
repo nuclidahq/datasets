@@ -25,7 +25,7 @@ def library(root, files, **changes):
     with tarfile.open(archive, "w:gz") as out:
         out.add(folder, "library")
     values = dict(
-        id="test1", label="TEST-1", version=3, source=Source(archive.as_uri(), archive.name, sha256(archive)), terms="none",
+        id="test1", label="TEST-1", version=3, source=Source(archive.as_uri(), archive.name, sha256(archive)), licence="CC BY 4.0", citation="A. Author, 2026",
         temperature=293.6, recipe=Reconstruct(tolerance=0.001) | Broaden(temperatures=[293.6], tolerance=0.001), targets=2)
     return Library(**{**values, **changes})
 
@@ -64,8 +64,10 @@ def test_the_release(built):
     with tarfile.open(file) as archive:
         names = archive.getnames()
         info = json.load(archive.extractfile("test1/library.json"))
+        notice = archive.extractfile("test1/NOTICE.txt").read().decode()
     assert {"test1/250550.json", "test1/250550/102.json", "test1/250561.json"} <= set(names)
     assert (info["id"], info["label"], info["release"], info["targets"]) == ("test1", "TEST-1", "test1-v3", [250550, 250561])
+    assert "Cite: A. Author, 2026\nLicence of the original data: CC BY 4.0\n" in notice
     listing = [json.loads((work / f"test1/{zai}.json").read_text()) for zai in (250550, 250561)]
     assert [int(mt) for mt in listing[0]] == [1, 2, 3, 4, 16, 51, 102, 103]
     assert info["points"] == sum(x["n"] for target in listing for x in target.values())

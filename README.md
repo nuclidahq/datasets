@@ -20,6 +20,7 @@ Get the files from the [releases page](https://github.com/nuclidahq/datasets/rel
 
 ```
 endfbviii1/
+  NOTICE.txt         origin, licence and citation of the data
   library.json       name, targets, source and processing details
   270590.json        all reactions of Co59, for plotting
   270590/102.json    Co59 (n,γ), all points
@@ -81,5 +82,11 @@ To publish new data, increase `version` in the script and run the
 
 ## Licence
 
-The code is under the [MIT licence](LICENSE). The data keeps the terms of its original library. Please cite the library you
-use; the reference is in `library.json`.
+The code in this repository is under the [MIT licence](LICENSE). The data is not. It belongs to the original library:
+
+| Library | Licence | Please cite |
+|---|---|---|
+| ENDF/B-VIII.1 | no licence text given by the NNDC; citation requested | [10.11578/endf/2571022](https://doi.org/10.11578/endf/2571022) |
+| JEFF-4.0 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [10.82555/e9ajn-a3p20](https://doi.org/10.82555/e9ajn-a3p20) |
+
+Each download has a `NOTICE.txt` with this information.

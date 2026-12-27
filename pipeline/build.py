@@ -24,7 +24,8 @@ class Library:
     label: str
     version: int
     source: Source
-    terms: str
+    licence: str  # of the original data
+    citation: str
     temperature: float  # K
     recipe: Pipeline
     targets: int  # the number of targets that the library must have
@@ -65,6 +66,22 @@ def process_all(archive: Path, recipe, out: Path) -> dict:
     return dict(sorted(points.items()))
 
 
+def notice(library: Library) -> str:
+    """the origin and the licence of the data, for the release file"""
+    return f"""{library.label}: pointwise neutron cross sections at {library.temperature} K
+
+Made from: {library.source.url}
+Cite: {library.citation}
+Licence of the original data: {library.licence}
+
+Changes: the cross sections were reconstructed from the resonance parameters, broadened to {library.temperature} K, thinned, and
+written as JSON. This is not an official file of the publisher, and the publisher does not endorse it.
+
+https://github.com/nuclidahq/datasets, release {library.release}. The MIT licence of that repository is for its code, not for
+this data.
+"""
+
+
 def pack(folder: Path, file: Path):
     """folder as file (tar.gz). The same data gives the same bytes: no times, no users, and a fixed order"""
     def plain(member: tarfile.TarInfo) -> tarfile.TarInfo:
@@ -95,8 +112,9 @@ def build(library: Library):
     pointwise.dump(data / "library.json", {
         "id": library.id, "label": library.label, "release": library.release, "temperature": library.temperature,
         "points": sum(points.values()), "targets": list(points),
-        "source": {"url": library.source.url, "sha256": library.source.sha256}, "terms": library.terms,
+        "source": {"url": library.source.url, "sha256": library.source.sha256}, "licence": library.licence, "citation": library.citation,
         "recipe": repr(library.recipe), "rustjoy": package_version("rustjoy")})
+    (data / "NOTICE.txt").write_text(notice(library))
     file = release / f"{library.id}-pointwise.tar.gz"
     pack(data, file)
     (release / "SHA256SUMS").write_text(f"{sha256(file)}  {file.name}\n")

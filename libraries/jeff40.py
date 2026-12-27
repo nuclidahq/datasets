@@ -21,7 +21,9 @@ LIBRARY = Library(
         name="JEFF40-Evaluations-Neutron-593.zip",
         sha256="202c43e8bbea9ed530b6368cc7ef9fc919776e87bc79db5d4bbde937a999472f",
     ),
-    terms="OECD NEA, https://doi.org/10.82555/e9ajn-a3p20, licence CC BY 4.0",
+    licence="CC BY 4.0, https://creativecommons.org/licenses/by/4.0/",
+    citation="JEFF-4.0 Evaluated Data: neutron data, Joint Evaluated Fission and Fusion Project, OECD NEA, 2025, "
+             "https://doi.org/10.82555/e9ajn-a3p20",
     temperature=TEMPERATURE,
     # the cross sections from the resonance parameters (RECONR), then the temperature (BROADR). The tolerance is 0.1 %
     recipe=Reconstruct(tolerance=0.001) | Broaden(temperatures=[TEMPERATURE], tolerance=0.001),
