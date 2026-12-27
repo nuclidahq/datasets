@@ -314,6 +314,32 @@ def check_endf(file: bytes):
 
 # ---------- the JSON files ----------
 
+def check_data(file: bytes, lines, changed: bool):
+    """an error if the ENDF file does not have each line of rustjoy, with no change. The differences that endf_file makes are
+    permitted. If (n,n') is changed, it must be the sum of its levels"""
+    def data(part):
+        part = part[(part[:, 72:75] != np.frombuffer(b"  0", np.uint8)).any(axis=1), :75].copy()
+        for section in [b" 1451", b" 2152", *[b" 3  4"] * changed]:
+            part = part[(part[:, 70:] != np.frombuffer(section, np.uint8)).any(axis=1)]
+        first = np.append(True, (part[1:, 70:] != part[:-1, 70:]).any(axis=1)) & (part[:, 71] == ord("3"))
+        part[first, 22:66] = ord(" ")
+        return part
+
+    written = np.frombuffer(file, np.uint8).reshape(-1, WIDTH)
+    one, two = data(written), data(lines)
+    if one.shape != two.shape:
+        raise ValueError(f"{len(one)} lines of data, but rustjoy gives {len(two)}")
+    wrong = np.flatnonzero((one != two).any(axis=1))
+    if len(wrong):
+        raise ValueError(f"not the data of rustjoy: {one[wrong[0]].tobytes().decode('ascii')}")
+    if changed:
+        found = sections(written, LEVELS | {TOTAL_MT, INELASTIC_MT})
+        e, wanted = sum_of(found, LEVELS)
+        error, energy = largest_error(e, value_at(e, *found[INELASTIC_MT]), wanted)
+        if error > BALANCE:
+            raise ValueError(f"MT=4 is not the sum of its levels at {energy:g} eV")
+
+
 def digits(values, n):
     """the numbers with n significant digits, as short as possible in JSON"""
     return [int(x) if x.is_integer() and abs(x) < 1e15 else x for x in (float(f"{v:.{n - 1}e}") for v in values.tolist())]
@@ -381,12 +407,13 @@ def process(data: bytes, recipe, release: str) -> dict[float, Target]:
     for result in recipe.run(evaluation, threads=1):
         for temperature, lines in temperatures(result.to_bytes()).items():
             files, points = json_files(cross_sections(lines), zai)
-            lines, changed = complete_inelastic(lines)
-            endf = endf_file(lines, data, [
+            complete, changed = complete_inelastic(lines)
+            endf = endf_file(complete, data, [
                 f"Pointwise cross sections at {temperature:g} K", f"Release {release} of github.com/nuclidahq/datasets",
                 f"Made with rustjoy {rustjoy.__version__} (NJOY2016), RECONR{' and BROADR' if temperature else ''}",
                 "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest(),
                 *["MT=4 is the sum of its levels: BROADR lost a part of it"] * changed])
             check_endf(endf)
+            check_data(endf, lines, changed)
             targets[temperature] = Target(zai, points, {f"{nuclide(za, evaluation.isomer)}.endf": endf}, files)
     return targets

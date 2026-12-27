@@ -44,7 +44,7 @@ These are pointwise ENDF-6 files. The cross sections are in MF=3, as calculated 
 the header of the original file, the release, the rustjoy version, and the SHA-256 of the original file.
 
 Every file is checked with [endf-parserpy](https://github.com/IAEA-NDS/endf-parserpy), the ENDF-6 parser of the IAEA, with its
-strict settings.
+strict settings. The build also compares every line of data with the output of rustjoy, and stops if a value is different.
 
 The files have no heating, no probability tables and no thermal scattering data. For angular distributions and other data, use
 the original evaluation.
@@ -91,7 +91,7 @@ The processing is the same for every library:
 2. Broaden them to 293.6, 600 and 900 K (NJOY BROADR). The 0 K data skips this step.
 3. Check that elastic + nonelastic equals the total within 1 %.
 4. Write the ENDF files, and the JSON files with fewer points.
-5. Check that every ENDF file is valid ENDF-6.
+5. Check that every ENDF file is valid ENDF-6, and has the same values as the output of rustjoy.
 
 NJOY loses the start of (n,n') for a few isomers, for example Ag118m of ENDF/B-VIII.1. In these files, MT=4 is the sum of its
 levels (MT=51 to 91), and the header says so.

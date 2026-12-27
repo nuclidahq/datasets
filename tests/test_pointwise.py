@@ -165,3 +165,29 @@ def test_a_section_with_more_than_99999_lines():
     tool.check_endf(file)
     x, y = tool.sections(np.frombuffer(file, np.uint8).reshape(-1, tool.WIDTH), {102})[102]
     assert np.allclose(x, e, rtol=1e-6, atol=0) and np.allclose(y, v, rtol=1e-6, atol=0)
+
+
+def test_the_data_of_the_endf_file_is_the_data_of_rustjoy():
+    recipe = Reconstruct(tolerance=0.001) | (Keep() & Broaden(temperatures=[293.6], tolerance=0.001))
+    original = endf(25055).encode()
+    lines = tool.temperatures(recipe.run(rustjoy.Evaluation.from_bytes(original))[1].to_bytes())[293.6]
+    file = tool.endf_file(lines, original, ["a note"])
+    tool.check_data(file, lines, False)
+
+    written = np.frombuffer(file, np.uint8).reshape(-1, tool.WIDTH)
+    place = np.flatnonzero((written[:, 70:75] == np.frombuffer(b" 3102", np.uint8)).all(axis=1))
+    # one value set to 0 in the middle: this is valid ENDF-6
+    wrong = written.copy()
+    wrong[place[9], 33:44] = np.frombuffer(b" 0.000000+0", np.uint8)
+    tool.check_endf(wrong.tobytes())
+    with pytest.raises(ValueError, match="not the data of rustjoy"):
+        tool.check_data(wrong.tobytes(), lines, False)
+    # a line that is not there
+    with pytest.raises(ValueError, match="lines of data"):
+        tool.check_data(np.delete(written, place[9], axis=0).tobytes(), lines, False)
+    # (n,n') is not the sum of its levels
+    wrong = written.copy()
+    place = np.flatnonzero((written[:, 70:75] == np.frombuffer(b" 3  4", np.uint8)).all(axis=1))
+    wrong[place[4], 11:22] = np.frombuffer(b" 0.000000+0", np.uint8)
+    with pytest.raises(ValueError, match="sum of its levels"):
+        tool.check_data(wrong.tobytes(), lines, True)
