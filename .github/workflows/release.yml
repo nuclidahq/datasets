@@ -54,7 +54,7 @@ jobs:
           echo "LIBRARY=$library" >> "$GITHUB_ENV"
       - run: uv run --locked "libraries/$LIBRARY.py"
       - run: cat "build/$LIBRARY/release/SHA256SUMS-tar"
-      # the PDF with the plots, only once
+      # the checks and the report, only once: the data is the same on all the systems
       - if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update -q

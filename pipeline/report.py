@@ -1,10 +1,12 @@
 """
-The plots of all the data of a release, as one PDF: for each nuclide all its reactions, at all the temperatures.
+The report of a release, as one PDF: for each nuclide the checks of its ENDF files (checks.py), and plots of all its reactions
+at all the temperatures.
 
     uv run --group report python -m pipeline.report build/pointwise/jeff40/release
 
 matplotlib draws the plots from the JSON files of the release, and LaTeX (pdflatex) makes the document. The result is
-<release>-plots.pdf in the folder of the release, and its checksum is added to SHA256SUMS.
+<release>-report.pdf in the folder of the release. <release>-checks.json has the results of the checks: "passed", "-" if the
+check is not for the nuclide, or a list of the problems. Their checksums are added to SHA256SUMS.
 """
 
 import json
@@ -22,8 +24,9 @@ import matplotlib
 import numpy as np
 
 from .build import write_sums
+from .checks import CHECKS, check_release
 from .download import sha256
-from .pointwise import LEVELS, SYMBOLS, nuclide, overview, value_at
+from .pointwise import LEVELS, SYMBOLS, dump, nuclide, overview, value_at
 
 matplotlib.use("pdf")
 from matplotlib import pyplot as plt  # noqa: E402
@@ -38,6 +41,7 @@ LOW = 1e3  # eV. A reaction that starts below it is on a logarithmic energy axis
 DECADES = {"log": 12, "linear": 7}  # of the cross section in a plot, for each type of energy axis
 SAME = 0.01  # two temperatures have one plot if the largest difference is not more than this part of the highest value
 BATCH = 20  # nuclides in one file of plots
+PROBLEMS = 3  # of one check, in the PDF: the file with the checks has all of them
 
 INK, MUTED, GRID = "#191919", "#666666", "#e3e3e3"
 COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
@@ -214,12 +218,58 @@ def draw_batch(path: Path, batch: list) -> list[tuple[int, int]]:
 
 def tex(text) -> str:
     """text for LaTeX"""
-    special = {"\\": r"\textbackslash{}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
+    special = {"\\": r"\textbackslash{}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}", "π": r"$\pi$", "ƛ": r"$\bar\lambda$",
+               "α": r"$\alpha$", "γ": r"$\gamma$", "²": r"\textsuperscript{2}"}
     return "".join(special.get(c, f"\\{c}" if c in "&%$#_{}" else c) for c in str(text))
 
 
-def document(info: dict, temperatures: list[float], files: list[tuple[str, list[tuple[int, int]]]]) -> str:
-    """the LaTeX document: a title page, an index of the nuclides, and the pages of plots"""
+def link(name: str) -> str:
+    return rf"\hyperlink{{{name}}}{{{name}}}"
+
+
+def summary(checks: dict[str, dict]) -> str:
+    """what the checks are, with the number of nuclides that passed and failed, and the nuclides that failed"""
+    rows, failed = [], []
+    for group, members in groupby(CHECKS, lambda check: check.group):
+        rows.append(rf"\multicolumn{{5}}{{@{{}}l}}{{\rule{{0pt}}{{12pt}}\bfseries {group}}} \\*")
+        for check in members:
+            results = [found[check.id] for found in checks.values()]
+            bad = [name for name, found in checks.items() if found[check.id]]
+            rows.append(rf"{tex(check.name)} & {tex(check.text)} & {sum(x == [] for x in results)} & "
+                        rf"{rf'\bad{{{len(bad)}}}' if bad else 0} & {sum(x is None for x in results)} \\")
+            if bad:
+                failed.append(rf"\textbf{{{tex(check.name)}}} ({len(bad)}): {', '.join(map(link, bad))}\par\vspace{{4pt}}")
+    return rf"""\clearpage\fancyhead[L]{{\large\bfseries Checks}}\pdfbookmark[0]{{Checks}}{{checks}}
+Each nuclide has these checks of its ENDF files, at all the temperatures. The cross sections come from the original library: a
+failed check usually shows a problem of the original evaluation, and the data is not changed. A check with a limit is a warning
+to look at the data, and not a proof of an error.\par\vspace{{2mm}}
+{{\footnotesize\begin{{longtable}}{{@{{}}>{{\raggedright}}p{{38mm}}>{{\raggedright}}p{{95mm}}rrr@{{}}}}
+& & Passed & Failed & Not used \\ \hline\endhead
+{chr(10).join(rows)}
+\end{{longtable}}}}
+\clearpage\fancyhead[L]{{\large\bfseries Failed checks}}\pdfbookmark[0]{{Failed checks}}{{failed}}
+{sum(not any(found.values()) for found in checks.values())} of {len(checks)} nuclides have no failed check.\par\vspace{{3mm}}
+{{\small\raggedright {chr(10).join(failed)}\par}}"""
+
+
+def table_of_checks(found: dict) -> str:
+    """the results of the checks of one nuclide"""
+    rows = []
+    for group, members in groupby(CHECKS, lambda check: check.group):
+        rows.append(rf"\multicolumn{{3}}{{@{{}}l}}{{\rule{{0pt}}{{12pt}}\bfseries {group}}} \\")
+        for check in members:
+            problems = found[check.id]
+            result = "not used" if problems is None else r"\bad{failed}" if problems else r"\good{passed}"
+            more = [f"and {len(problems) - PROBLEMS} more"] if problems and len(problems) > PROBLEMS else []
+            text = r"\newline ".join(tex(x if len(x) < 150 else x[:150] + "...") for x in [*(problems or [])[:PROBLEMS], *more])
+            rows.append(rf"{tex(check.name)} & {result} & {text} \\")
+    return "\n".join([r"\footnotesize\begin{tabular}{@{}p{48mm}p{16mm}>{\raggedright\arraybackslash}p{108mm}@{}}", *rows,
+                      r"\end{tabular}\par\normalsize"])
+
+
+def document(info: dict, temperatures: list[float], files: list[tuple[str, list[tuple[int, int]]]], checks: dict) -> str:
+    """the LaTeX document: a title page, the summary of the checks, an index of the nuclides, and for each nuclide its checks
+    and plots"""
     kelvin = ", ".join(f"{t:g}" for t in temperatures)
     pages = []  # (ZAI, file, first page, number of pages)
     for file, found in files:
@@ -236,7 +286,7 @@ def document(info: dict, temperatures: list[float], files: list[tuple[str, list[
         "Citation": tex(info["citation"]), "Licence of the original data": tex(info["licence"])}
     table = "\n".join(rf"{key} & {value} \\[4pt]" for key, value in facts.items())
     index = "\n".join(
-        rf"\item[{SYMBOLS[z]}] " + " ".join(rf"\hyperlink{{{zai}}}{{{nuclide(zai // 10, zai % 10)[len(SYMBOLS[z]):]}}}" for zai in group)
+        rf"\item[{SYMBOLS[z]}] " + " ".join(rf"\hyperlink{{{name}}}{{{name[len(SYMBOLS[z]):]}}}" for name in (nuclide(zai // 10, zai % 10) for zai in group))
         for z, group in groupby(zais, lambda zai: zai // 10000))
     body, element = [], None
     for zai, file, start, count in pages:
@@ -244,20 +294,24 @@ def document(info: dict, temperatures: list[float], files: list[tuple[str, list[
         if zai // 10000 != element:
             element = zai // 10000
             marks = rf"\pdfbookmark[0]{{{SYMBOLS[element]}}}{{Z{element}}}"
-        marks += rf"\hypertarget{{{zai}}}{{}}\pdfbookmark[1]{{{name}}}{{N{zai}}}"
-        for page in range(start, start + count):
-            body.append(rf"\sheet{{{name}}}{{{marks if page == start else ''}}}{{{file}}}{{{page}}}")
+        marks += rf"\hypertarget{{{name}}}{{}}\pdfbookmark[1]{{{name}}}{{N{zai}}}"
+        body.append(rf"\nuclide{{{name}}}{{{marks}}}" + "\n" + table_of_checks(checks[name]))
+        body += [rf"\sheet{{{file}}}{{{page}}}" for page in range(start, start + count)]
+    checks = {nuclide(zai // 10, zai % 10): checks[nuclide(zai // 10, zai % 10)] for zai in zais}  # in the order of the pages
     return rf"""\documentclass[10pt,a4paper]{{article}}
 \usepackage[T1]{{fontenc}}
 \usepackage[utf8]{{inputenc}}
 \usepackage{{mathptmx}}\renewcommand{{\ttdefault}}{{lmtt}}
 \usepackage[a4paper,left=15mm,right=15mm,top=22mm,bottom=15mm,headsep=5mm,footskip=8mm]{{geometry}}
-\usepackage{{graphicx,fancyhdr,multicol}}
+\usepackage{{graphicx,fancyhdr,multicol,array,longtable,xcolor}}
 \usepackage[hyphens]{{url}}
-\usepackage[hidelinks,bookmarksopen=false,pdftitle={{{tex(info['label'])}: plots}}]{{hyperref}}
+\usepackage[hidelinks,bookmarksopen=false,pdftitle={{{tex(info['label'])}: report}}]{{hyperref}}
 \pagestyle{{fancy}}\fancyhf{{}}\fancyhead[R]{{\small {tex(info['label'])}}}\fancyfoot[C]{{\small\thepage}}
 \renewcommand{{\headrulewidth}}{{0.3pt}}\setlength{{\parindent}}{{0pt}}\setlength{{\headheight}}{{16pt}}
-\newcommand{{\sheet}}[4]{{\clearpage\fancyhead[L]{{\large\bfseries #1}}#2\centering\includegraphics[page=#4]{{#3}}\par}}
+\definecolor{{good}}{{HTML}}{{007a14}}\definecolor{{bad}}{{HTML}}{{c8102e}}
+\newcommand{{\good}}[1]{{\textcolor{{good}}{{#1}}}}\newcommand{{\bad}}[1]{{\textcolor{{bad}}{{\bfseries #1}}}}
+\newcommand{{\nuclide}}[2]{{\clearpage\fancyhead[L]{{\large\bfseries #1}}#2}}
+\newcommand{{\sheet}}[2]{{\clearpage{{\centering\includegraphics[page=#2]{{#1}}\par}}}}
 \begin{{document}}
 \thispagestyle{{empty}}
 \vspace*{{30mm}}
@@ -266,10 +320,11 @@ def document(info: dict, temperatures: list[float], files: list[tuple[str, list[
 \begin{{tabular}}{{@{{}}p{{38mm}}p{{130mm}}@{{}}}}
 {table}
 \end{{tabular}}\par\vspace{{8mm}}
-Each nuclide has plots of all its reactions. Temperatures have one plot together if the difference is less than 1\,\% of the
+Each nuclide has the results of the checks of its files, and plots of all its reactions. Temperatures have one plot together if the difference is less than 1\,\% of the
 highest value. A plot has a reduced set of points, and very small values are not shown: for calculations, use the ENDF files.
 In the names of the reactions, h is a \textsuperscript{{3}}He nucleus.\par\vspace{{4mm}}
 This is not an official document of the publisher of the library.
+{summary(checks)}
 \clearpage\fancyhead[L]{{\large\bfseries Nuclides}}
 \pdfbookmark[0]{{Nuclides}}{{index}}
 \begin{{multicols}}{{2}}\small\raggedright
@@ -283,11 +338,19 @@ This is not an official document of the publisher of the library.
 
 
 def make(release: Path) -> Path:
-    archives = sorted(release.glob("*-json.tar.gz"), key=lambda path: int(path.name.split("-")[2].removesuffix("K")))
+    def files_of(form: str) -> list[Path]:
+        return sorted(release.glob(f"*-{form}.tar.gz"), key=lambda path: int(path.name.split("-")[2].removesuffix("K")))
+
+    archives = files_of("json")
     with ProcessPoolExecutor() as pool:
         infos = list(pool.map(description, archives))
     temperatures = [info["temperature"] for info in infos]
-    output = release.resolve() / f"{infos[0]['release']}-plots.pdf"
+    checks = check_release(dict(zip(temperatures, files_of("endf"), strict=True)))
+    (release / f"{infos[0]['release']}-checks.json").write_bytes(dump({
+        "release": infos[0]["release"], "checks": {x.id: {"group": x.group, "name": x.name, "text": x.text} for x in CHECKS},
+        "nuclides": {name: {id: "-" if x is None else x or "passed" for id, x in found.items()}
+                     for name, found in sorted(checks.items())}}))
+    output = release.resolve() / f"{infos[0]['release']}-report.pdf"
     with tempfile.TemporaryDirectory(dir=release.parent) as folder, ProcessPoolExecutor() as pool:
         folder = Path(folder)
         tasks = []
@@ -305,13 +368,13 @@ def make(release: Path) -> Path:
         files = [(name, task.result()) for name, task in tasks]
         if sum(len(pages) for _, pages in files) != len(infos[0]["targets"]):
             raise SystemExit("some nuclides have no plots")
-        (folder / "plots.tex").write_text(document(infos[0], temperatures, files), encoding="utf-8")
+        (folder / "report.tex").write_text(document(infos[0], temperatures, files, checks), encoding="utf-8")
         for _ in range(2):  # the second time for the links
-            result = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "plots.tex"], cwd=folder,
+            result = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "report.tex"], cwd=folder,
                                     stdout=subprocess.PIPE, text=True, errors="replace")
             if result.returncode:
                 raise SystemExit(result.stdout[-3000:])
-        (folder / "plots.pdf").replace(output)
+        (folder / "report.pdf").replace(output)
     sums = {path.name: sha256(path) for path in release.iterdir() if path.name != "SHA256SUMS"}
     write_sums(release / "SHA256SUMS", sums)
     return output
