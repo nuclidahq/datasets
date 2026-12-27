@@ -36,7 +36,7 @@ def download(source: Source, folder: Path) -> Path:
             with urllib.request.urlopen(request, timeout=120) as response, part.open("wb") as out:
                 shutil.copyfileobj(response, out, 1 << 20)
         except OSError as error:
-            raise SystemExit(f"{source.url}: {error}. Download it another way, and put it in {file}") from error
+            raise SystemExit(f"{source.url}: {error}. Download it another way, and put it in {file.as_posix()}") from error
         part.replace(file)
     found = sha256(file)
     if found != source.sha256:
