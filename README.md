@@ -131,14 +131,16 @@ gunzip -c jeff40-pointwise-293K-v2-endf.tar.gz | sha256sum
 | `pipeline/` | the code shared by all libraries |
 | `tests/` | run with `uv run --group report pytest` |
 
-To publish new data, increase `version` in the script and push a tag with the name of the release:
+To publish new data, increase `version` in the script. First test the release: start the
+[release workflow](.github/workflows/release.yml) by hand on the Actions page. It does everything except publish, and keeps
+the files for 3 days. Then push a tag with the name of the release:
 
 ```bash
 git tag jeff40-pointwise-v2
 git push origin jeff40-pointwise-v2
 ```
 
-The [release workflow](.github/workflows/release.yml) then builds the library on Linux, macOS and Windows, and publishes it if
+The same workflow then builds the library on Linux, macOS and Windows, and publishes it if
 all three give the same data. A release is made only from a tag.
 
 ## Licence
