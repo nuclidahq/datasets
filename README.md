@@ -93,6 +93,9 @@ The processing is the same for every library:
 4. Write the ENDF files, and the JSON files with fewer points.
 5. Check that every ENDF file is valid ENDF-6.
 
+NJOY loses the start of (n,n') for a few isomers, for example Ag118m of ENDF/B-VIII.1. In these files, MT=4 is the sum of its
+levels (MT=51 to 91), and the header says so.
+
 The script stops if any nuclide fails or is missing.
 
 To make the PDF with the plots, you also need LaTeX (`pdflatex`):

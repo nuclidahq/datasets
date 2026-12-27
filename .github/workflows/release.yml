@@ -53,6 +53,7 @@ jobs:
           name: sums-${{ matrix.os }}
           path: build/${{ inputs.library }}/release/SHA256SUMS-tar
           if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: matrix.os == 'ubuntu-latest'
         with:
@@ -62,6 +63,7 @@ jobs:
             build/${{ inputs.library }}/tag
           compression-level: 0
           if-no-files-found: error
+          retention-days: 3
 
   compare:
     needs: build

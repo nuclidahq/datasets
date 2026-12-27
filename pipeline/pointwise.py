@@ -6,7 +6,7 @@ rustjoy (NJOY2016 in Rust) makes the cross sections with the recipe of the libra
 is a straight line. The tolerance of NJOY has its default limits: up to 1 % where the cross section is so small between two
 resonances that it does not change the resonance integral.
 
-The ENDF file has the cross sections of rustjoy, with no change. For the JSON files, thin takes out the points that are not
+The ENDF file has the cross sections of rustjoy, with no change (but see complete_inelastic). For the JSON files, thin takes out the points that are not
 necessary (0.1 %):
 
     <zai>.json       all the reactions of one target: {MT: {"n": the number of points, "e": eV, "v": barns}}. Fewer points
@@ -28,6 +28,7 @@ isomer that gives energy to the neutron (Ag118m of ENDF/B-VIII.0).
 import hashlib
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
@@ -137,15 +138,12 @@ def sum_of(found, parts):
     return e, total
 
 
-def balance(found):
-    """the largest difference of elastic + nonelastic from the total (relative, if it is more than BALANCE_MIN), and its
-    energy"""
-    e, total = found[TOTAL_MT]
-    parts = value_at(e, *found[ELASTIC_MT]) + found[NONELASTIC_MT][1]
+def largest_error(e, values, wanted):
+    """the largest difference (relative, if it is more than BALANCE_MIN) of the values from the wanted ones, and its energy"""
     # not at the steps: NJOY moves one of the two energies of a step
     smooth = np.append(True, e[1:] > e[:-1] * (1 + STEP)) & np.append(e[1:] > e[:-1] * (1 + STEP), True)
-    error = np.abs(parts - total)
-    error = np.where(smooth & (error > BALANCE_MIN), error / np.where(total > 0, total, 1), 0)
+    error = np.abs(values - wanted)
+    error = np.where(smooth & (error > BALANCE_MIN), error / np.where(wanted > 0, wanted, 1), 0)
     return float(error.max()), float(e[error.argmax()])
 
 
@@ -157,7 +155,8 @@ def add_sums(found):
         found[INELASTIC_MT] = sum_of(found, LEVELS)
     found[NONELASTIC_MT] = sum_of(found, NONELASTIC)
     if ELASTIC_MT in found:
-        error, energy = balance(found)
+        e, total = found[TOTAL_MT]
+        error, energy = largest_error(e, value_at(e, *found[ELASTIC_MT]) + found[NONELASTIC_MT][1], total)
         if error > BALANCE:
             raise ValueError(f"elastic + nonelastic is not the total: {error:.1%} at {energy:.6g} eV")
 
@@ -218,6 +217,35 @@ def rows(texts: list[str], place: str) -> bytes:
     return "".join(f"{text:66s}{place}{n:5d}\n" for n, text in enumerate(texts, 1)).encode("ascii")
 
 
+def number(x: float) -> str:
+    """a number in the 11 characters of ENDF-6: 7 digits, or 9 digits if it needs them"""
+    mantissa, exponent = f"{x:.6e}".split("e")
+    if float(f"{x:.6e}") != x and 1 <= x < 1e8:
+        return f"{x:.9g}".rjust(11)
+    if abs(int(exponent)) > 9:
+        mantissa, exponent = f"{x:.5e}".split("e")
+    return f"{mantissa}{int(exponent):+d}".rjust(11)
+
+
+def complete_inelastic(lines):
+    """(the lines, True) with (n,n') as the sum of its levels, if BROADR lost a part of it. This is so for some isomers that
+    give energy to the neutron (Ag118m of ENDF/B-VIII.1). Else (the same lines, False)"""
+    found = sections(lines, LEVELS | {TOTAL_MT, INELASTIC_MT})
+    if INELASTIC_MT not in found or not LEVELS & found.keys():
+        return lines, False
+    e, wanted = sum_of(found, LEVELS)
+    if largest_error(e, value_at(e, *found[INELASTIC_MT]), wanted)[0] <= BALANCE:
+        return lines, False
+    e, wanted = trim(e, wanted)
+    place = np.flatnonzero((lines[:, 70:75] == np.frombuffer(b" 3  4", np.uint8)).all(axis=1))
+    head, table = (lines[k].tobytes().decode("ascii") for k in place[:2])
+    values = "".join(number(x) for pair in zip(e.tolist(), wanted.tolist()) for x in pair)
+    texts = [head[:66], f"{table[:55]}{len(e):11d}", f"{len(e):11d}{2:11d}",
+             *(values[k:k + 66] for k in range(0, len(values), 66))]
+    new = np.frombuffer(rows(texts, head[66:75]), np.uint8).reshape(-1, WIDTH)
+    return np.concatenate([lines[:place[0]], new, lines[place[-1] + 1:]]), True
+
+
 def original_header(data: bytes) -> list[str]:
     """the first 5 text lines of an evaluation, which have a fixed form: the nuclide, laboratory, date, authors, ..."""
     lines = [line[:66].decode("ascii", "replace").replace("\ufffd", "?") for line in data.splitlines()[5:10]]
@@ -237,8 +265,10 @@ def endf_file(lines, original: bytes, notes: list[str]) -> bytes:
     end = int(np.argmin((lines[:, 70:75] == np.frombuffer(b" 1451", np.uint8)).all(axis=1)))
     old = [line.tobytes().decode("ascii") for line in lines[:end]]
     texts, sections = int(old[3][44:55]), int(old[3][55:66])
-    listing = [line[:66] for line in old[4 + texts:4 + texts + sections]
-               if line[22:44].split() not in (["1", "451"], ["2", "152"])]
+    # the number of lines of each section: BROADR does not always write the correct number
+    count = Counter(line.tobytes() for line in lines[end:, 70:75])
+    listing = [f"{line[:44]}{count[line[31:33].encode() + line[41:44].encode()]:11d}{line[55:66]}"
+               for line in old[4 + texts:4 + texts + sections] if line[22:44].split() not in (["1", "451"], ["2", "152"])]
     text = original_header(original) + notes
     size = 4 + len(text) + 1 + len(listing)
     new = [line[:66] for line in old[:3]] + [
@@ -343,10 +373,12 @@ def process(data: bytes, recipe, release: str) -> dict[float, Target]:
     for result in recipe.run(evaluation, threads=1):
         for temperature, lines in temperatures(result.to_bytes()).items():
             files, points = json_files(cross_sections(lines), zai)
+            lines, changed = complete_inelastic(lines)
             endf = endf_file(lines, data, [
                 f"Pointwise cross sections at {temperature:g} K", f"Release {release} of github.com/nuclidahq/datasets",
                 f"Made with rustjoy {rustjoy.__version__} (NJOY2016), RECONR{' and BROADR' if temperature else ''}",
-                "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest()])
+                "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest(),
+                *["MT=4 is the sum of its levels: BROADR lost a part of it"] * changed])
             check_endf(endf)
             targets[temperature] = Target(zai, points, {f"{nuclide(za, evaluation.isomer)}.endf": endf}, files)
     return targets

@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+import rustjoy
 from endf import endf
 from rustjoy.operations import Broaden, Keep, Reconstruct
 
@@ -97,6 +98,30 @@ def endf_file():
     recipe = Reconstruct(tolerance=0.001) | (Keep() & Broaden(temperatures=[293.6], tolerance=0.001))
     (data,) = tool.process(endf(25055).encode(), recipe, "test1-pointwise-v1")[293.6].endf.values()
     return data
+
+
+@pytest.mark.parametrize("x, text", [
+    (1e-5, " 1.000000-5"), (27275.3406, " 27275.3406"), (2e7, " 2.000000+7"), (1.234567e-10, "1.23457-10"),
+    (0, " 0.000000+0"), (204.874632, " 204.874632")])
+def test_an_endf_number(x, text):
+    assert tool.number(x) == text.rjust(11)
+
+
+def test_a_lost_part_of_the_inelastic_reaction_comes_from_the_levels():
+    recipe = Reconstruct(tolerance=0.001) | (Keep() & Broaden(temperatures=[293.6], tolerance=0.001))
+    lines = tool.temperatures(recipe.run(rustjoy.Evaluation.from_bytes(endf(25055).encode()))[1].to_bytes())[293.6]
+    assert tool.complete_inelastic(lines) == (lines, False)
+    broken = lines.copy()
+    place = np.flatnonzero((lines[:, 70:75] == np.frombuffer(b" 3  4", np.uint8)).all(axis=1))
+    broken[place[4], 11:22] = np.frombuffer(b" 0.000000+0", np.uint8)
+    fixed, changed = tool.complete_inelastic(broken)
+    assert changed
+    (e, v), (x, y) = (tool.sections(part, {4})[4] for part in (lines, fixed))
+    assert tool.value_at(e, x, y) == pytest.approx(v, rel=1e-3, abs=1e-6)
+    # only this reaction is different
+    others = [part[(part[:, 70:75] != np.frombuffer(b" 3  4", np.uint8)).any(axis=1)] for part in (lines, fixed)]
+    assert np.array_equal(*others)
+    tool.check_endf(tool.endf_file(fixed, endf(25055).encode(), ["a note"]))
 
 
 def test_a_correct_endf_file(endf_file):
