@@ -408,15 +408,25 @@ def resonance_integral(files):
 
 
 def peaks_fall(files):
-    top, before, problems = doppler_range(files[0]), None, []
-    if files[0].resonances <= 10 or 102 not in files[0].xs:
+    """follows the highest resonance at 0 K"""
+    cold, before, problems = files[0], None, []
+    if cold.resonances <= 10 or 102 not in cold.xs:
         return None
-    low = valley(*files[0].xs[102])
+    e, v = cold.xs[102]
+    low = valley(e, v)
+    inside = np.flatnonzero((e > 1.5 * low) & (e < doppler_range(cold)))
+    if not len(inside):
+        return None
+    peak = inside[np.argmax(v[inside])]
+    # a resonance: much more than 1/v
+    if v[peak] * math.sqrt(e[peak]) < 5 * value_at(np.array([low]), e, v)[0] * math.sqrt(low):
+        return None
+    near = 0.8 * e[peak], 1.25 * e[peak]
     for t, f in files.items():
-        e, v = f.xs[102]
-        highest = v[(e > low) & (e < top)].max(initial=0)
+        x, y = f.xs[102]
+        highest = y[(x > near[0]) & (x < near[1])].max(initial=0)
         if before is not None and highest > before[1] * 1.005:
-            problems.append(f"{highest:.4g} b at {t:g} K, but {before[1]:.4g} b at {before[0]:g} K")
+            problems.append(f"{highest:.4g} b at {t:g} K, but {before[1]:.4g} b at {before[0]:g} K, near {at(e[peak])}")
         before = t, highest
     return problems
 
