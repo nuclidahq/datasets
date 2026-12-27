@@ -28,7 +28,8 @@ file for each temperature and format:
 |---|---|
 | `jeff40-pointwise-293K-v2-endf.tar.gz` | ENDF-6 files, one per nuclide: `Co59.endf`, `Am242m.endf` |
 | `jeff40-pointwise-293K-v2-json.tar.gz` | JSON files, one per reaction, made for the plots of data.nuclida.com |
-| `jeff40-pointwise-v2-plots.pdf` | plots of all reactions of every nuclide, at all temperatures |
+| `jeff40-pointwise-v2-report.pdf` | for every nuclide, the results of the checks and plots of all reactions |
+| `jeff40-pointwise-v2-checks.json` | the results of the checks, for programs |
 | `jeff40-pointwise-v2.py` | the script that made the release |
 
 The file names have no decimals: `293K` is 293.6 K.
@@ -48,6 +49,18 @@ strict settings. The build also compares every line of data with the output of r
 
 The files have no heating, no probability tables and no thermal scattering data. For angular distributions and other data, use
 the original evaluation.
+
+### Checks
+
+The report has the results of these [checks](CHECKS.md) for every nuclide. Some examples:
+
+- No cross section is negative, and the total is the sum of its parts.
+- Reactions start at the threshold that follows from their Q value.
+- The cross sections stay within the limits of quantum mechanics.
+- The Doppler broadening agrees with a separate calculation.
+
+A failed check does not stop a release. The values come from the original library, and we do not change them. Look at the
+report before you use a nuclide with a failed check.
 
 ### JSON files
 
@@ -98,7 +111,7 @@ levels (MT=51 to 91), and the header says so.
 
 The script stops if any nuclide fails or is missing.
 
-To make the PDF with the plots, you also need LaTeX (`pdflatex`):
+To make the report, you also need LaTeX (`pdflatex`):
 
 ```bash
 uv run --group report python -m pipeline.report build/pointwise/jeff40/release
