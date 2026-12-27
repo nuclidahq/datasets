@@ -23,7 +23,7 @@ ENDF-6, stops the release.
 | Format | Same reactions | The files of all the temperatures have the same reactions | `same_reactions` |
 | Values | No negative values | No cross section is less than zero | `not_negative` |
 | Values | Total and elastic more than zero | The total and the elastic cross section are more than zero at all the energies | `total_positive` |
-| Values | No part more than the total | No reaction is more than the total (0.5 %) | `parts_of_total` |
+| Values | No part more than the total | No reaction is more than the total (0.5 %). Not for MT=201 to 207, which count particles | `parts_of_total` |
 | Sums | Total | The total is the sum of all the reactions (0.5 %) | `balance` |
 | Sums | Levels | (n,n'), (n,2n), fission, (n,p), (n,d), (n,t), (n,h) and (n,α) are the sums of their levels (0.5 %) | `levels` |
 | Conservation of energy | Thresholds | A reaction that needs energy is zero below its threshold, which is calculated from its Q value and the mass (0.1 %) | `thresholds` |

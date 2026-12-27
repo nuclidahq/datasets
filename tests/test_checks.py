@@ -117,6 +117,11 @@ def test_a_reaction_that_is_not_at_all_the_temperatures(good):
     assert "same_reactions" in failed(files)
 
 
+def test_a_count_of_particles_can_be_more_than_the_total(good):
+    files = {t: replace(f, xs={**f.xs, 207: (f.xs[1][0], 2 * f.xs[1][1])}, q={**f.q, 207: (0, 0)}) for t, f in good.items()}
+    assert checks.parts_of_total(files) == []
+
+
 def test_a_wrong_nuclide_or_mass(good):
     assert "identity" in failed({0: replace(good[0], isomer=1)})
     assert "identity" in failed({0: replace(good[0], awr=60.0)})

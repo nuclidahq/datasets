@@ -263,10 +263,13 @@ def levels(files):
     return problems if found else None
 
 
+PRODUCTION = set(range(201, 208))  # the number of particles: one reaction can give more than one
+
+
 def parts_of_total(files):
     problems = []
     for t, f in files.items():
-        for mt in sorted(f.xs.keys() - {1}):
+        for mt in sorted(f.xs.keys() - {1} - PRODUCTION):
             e = grid(f.xs[mt])
             total, v = value_at(e, *f.xs[1]), value_at(e, *f.xs[mt])
             over = np.where(v - total > BALANCE_MIN, v / np.maximum(total, 1e-30) - 1, 0)
@@ -517,7 +520,7 @@ CHECKS = [
     Check(VALUES, "No negative values", "No cross section is less than zero", not_negative),
     Check(VALUES, "Total and elastic more than zero", "The total and the elastic cross section are more than zero at all the "
           "energies", total_positive),
-    Check(VALUES, "No part more than the total", "No reaction is more than the total (0.5 %)", parts_of_total),
+    Check(VALUES, "No part more than the total", "No reaction is more than the total (0.5 %). Not for MT=201 to 207, which count particles", parts_of_total),
     Check(SUM, "Total", "The total is the sum of all the reactions (0.5 %)", balance),
     Check(SUM, "Levels", "(n,n'), (n,2n), fission, (n,p), (n,d), (n,t), (n,h) and (n,α) are the sums of their levels (0.5 %)",
           levels),
