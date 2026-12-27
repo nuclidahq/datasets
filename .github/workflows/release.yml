@@ -1,4 +1,4 @@
-# Makes the release of one library when its tag is pushed, for example jeff40-pointwise-v2. It runs the script of the library
+# Makes the release of one library when its tag is pushed, for example jeff40-pointwise-v1. It runs the script of the library
 # on Linux, macOS and Windows, the same as on your computer, and stops if they do not give the same data.
 #
 # Each push to main is a test with JEFF-4.0, and a manual start is a test with any library. A test does the same, but it does

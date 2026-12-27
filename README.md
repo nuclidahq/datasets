@@ -26,11 +26,11 @@ file for each temperature and format:
 
 | Example | Contents |
 |---|---|
-| `jeff40-pointwise-293K-v2-endf.tar.gz` | ENDF-6 files, one per nuclide: `Co59.endf`, `Am242m.endf` |
-| `jeff40-pointwise-293K-v2-json.tar.gz` | JSON files, one per reaction, made for the plots of data.nuclida.com |
-| `jeff40-pointwise-v2-report.pdf` | for every nuclide, the results of the checks and plots of all reactions |
-| `jeff40-pointwise-v2-checks.json` | the results of the checks, for programs |
-| `jeff40-pointwise-v2.py` | the script that made the release |
+| `jeff40-pointwise-293K-v1-endf.tar.gz` | ENDF-6 files, one per nuclide: `Co59.endf`, `Am242m.endf` |
+| `jeff40-pointwise-293K-v1-json.tar.gz` | JSON files, one per reaction, made for the plots of data.nuclida.com |
+| `jeff40-pointwise-v1-report.pdf` | for every nuclide, the results of the checks and plots of all reactions |
+| `jeff40-pointwise-v1-checks.json` | the results of the checks, for programs |
+| `jeff40-pointwise-v1.py` | the script that made the release |
 
 The file names have no decimals: `293K` is 293.6 K.
 
@@ -65,7 +65,7 @@ report before you use a nuclide with a failed check.
 ### JSON files
 
 ```
-jeff40-pointwise-293K-v2-json/
+jeff40-pointwise-293K-v1-json/
   270590.json        all reactions of Co59, with a reduced set of points
   270590/102.json    Co59 (n,γ), all points
 ```
@@ -76,7 +76,7 @@ jeff40-pointwise-293K-v2-json/
 ```python
 import json
 
-data = json.load(open("jeff40-pointwise-293K-v2-json/270590/102.json"))
+data = json.load(open("jeff40-pointwise-293K-v1-json/270590/102.json"))
 energy = data["e"]  # eV
 sigma = data["v"]   # barns
 ```
@@ -133,7 +133,7 @@ To compare your files with a release, use `SHA256SUMS-tar`. It has the checksums
 can differ between systems:
 
 ```bash
-gunzip -c jeff40-pointwise-293K-v2-endf.tar.gz | sha256sum
+gunzip -c jeff40-pointwise-293K-v1-endf.tar.gz | sha256sum
 ```
 
 ## Repository
@@ -151,8 +151,8 @@ page.
 To publish new data, increase `version` in the script, test the release, and push a tag with the name of the release:
 
 ```bash
-git tag jeff40-pointwise-v2
-git push origin jeff40-pointwise-v2
+git tag jeff40-pointwise-v1
+git push origin jeff40-pointwise-v1
 ```
 
 The same workflow then builds the library on Linux, macOS and Windows, and publishes it if
