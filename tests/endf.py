@@ -1,0 +1,53 @@
+"""A small ENDF-6 file for the tests: one resonance, a threshold reaction and a level of (n,n')."""
+
+MAT, AWR = 2525, 54.4661
+RESONANCE, WIDTH_N, WIDTH_G = 100.0, 0.1, 0.1
+
+
+def field(v):
+    if isinstance(v, int):
+        return f"{v:11d}"
+    mantissa, exponent = f"{v:.6e}".split("e")
+    return f"{mantissa}{int(exponent):+d}".rjust(11)
+
+
+def endf(za, isomer=0, sublibrary=10, n2n=(16,)):
+    """an ENDF-6 file: capture and elastic scattering from one resonance, MT=51 and 103, and (n,2n) in the reactions n2n"""
+    lines = [f"{'a test file':66s}   1 0  0"]
+
+    def section(mf, mt, records):
+        rows = [r if isinstance(r, str) else "".join(field(v) for v in r) for r in records]
+        lines.extend(f"{row:66s}{MAT:4d}{mf:2d}{mt:3d}" for row in rows)
+        lines.append(f"{'':66s}{MAT:4d}{mf:2d}  0")
+
+    def table(q, points):
+        flat = [x for point in points for x in point]
+        return [[za * 1.0, AWR, 0, 0, 0, 0], [q, q, 0, 0, 1, len(points)], [len(points), 2],
+                *[flat[k:k + 6] for k in range(0, len(flat), 6)]]
+
+    end = 2e7
+    zero = [(1e-5, 0.0), (1e3, 0.0), (end, 0.0)]
+    tables = {
+        # over the resonances: about the elastic cross section at their end, as in a real evaluation
+        **{mt: table(0.0, [*zero[:2], (1e3, 3.17), (end, 3.17)]) for mt in (1, 2)},
+        # (n,2n) has a step to zero at 15 MeV: the zeros after it are not kept
+        51: table(-1.0e6, [(1.02e6, 0.0), (2e6, 1.0), (end, 0.1)]),
+        102: table(7.0e6, zero),
+        103: table(5.0e5, [(1e-5, 0.0), (1e6, 0.0), (2e6, 0.02), (end, 0.03)]),
+        **{mt: table(-1.0e7, [(1.02e7, 0.0), (1.4e7, 0.5), (1.5e7, 0.4), (1.5e7, 0.0), (end, 0.0)]) for mt in n2n},
+    }
+    tables = dict(sorted(tables.items()))
+    sections = [(1, 451, 0), (2, 151, 6), *[(3, mt, len(t)) for mt, t in tables.items()]]
+    section(1, 451, [
+        [za * 1.0, AWR, 1, 0, 0, 0], [0.0, 0.0, isomer, isomer, 0, 6], [1.0, end, 8, 0, sublibrary, 8],
+        [0.0, 0.0, 0, 0, 5, len(sections)], *["a test"] * 5,
+        *[" " * 22 + "".join(field(v) for v in (*s, 0)) for s in sections]])
+    lines.append(f"{'':66s}{MAT:4d} 0  0")
+    section(2, 151, [
+        [za * 1.0, AWR, 0, 0, 1, 0], [za * 1.0, 1.0, 0, 0, 1, 0], [1e-5, 1e3, 1, 1, 0, 0], [0.0, 0.5, 0, 0, 1, 0],
+        [AWR, 0.0, 0, 0, 6, 1], [RESONANCE, 0.5, WIDTH_N + WIDTH_G, WIDTH_N, WIDTH_G, 0.0]])
+    lines.append(f"{'':66s}{MAT:4d} 0  0")
+    for mt, records in tables.items():
+        section(3, mt, records)
+    lines += [f"{'':66s}{MAT:4d} 0  0", f"{'':66s}   0 0  0", f"{'':66s}  -1 0  0"]
+    return "\n".join(lines) + "\n"
