@@ -4,6 +4,8 @@ import json
 
 import numpy as np
 import pytest
+from endf import endf
+from rustjoy.operations import Broaden, Keep, Reconstruct
 
 from pipeline import pointwise as tool
 
@@ -21,6 +23,13 @@ def test_thin():
     assert len(x) < 1000
     assert (x[0], x[-1], list(y[-3:])) == (e[0], e[-1], [v[-3], 7, 8])
     assert np.abs(tool.value_at(e, x, y) / v - 1).max() < 1.001e-3
+
+
+def test_value_at_is_the_interpolation_of_numpy():
+    e = np.sort(np.random.default_rng(1).uniform(1, 9, 50))
+    v = np.random.default_rng(2).uniform(0, 5, 50)
+    x = np.sort(np.append(np.linspace(0, 10, 999), e))
+    assert tool.value_at(x, e, v) == pytest.approx(np.interp(x, e, v, left=0, right=0), rel=1e-13)
 
 
 def test_value_at_a_step():
@@ -61,13 +70,19 @@ def test_overview_keeps_the_peaks():
     assert keep == sorted(keep)
 
 
-def test_the_files_of_a_target(tmp_path):
+def test_the_names_of_nuclides():
+    assert [tool.nuclide(*x) for x in ((27059, 0), (95242, 1), (72178, 2), (1, 0), (115290, 0))] == [
+        "Co59", "Am242m", "Hf178n", "n1", "Mc290"]
+
+
+def test_the_json_files_of_a_target():
     e = np.geomspace(1e-5, 2e7, 20000)
     v = np.ones_like(e)
     v[12345] = 1000
-    assert tool.write({51: (e[:9], v[:9]), 102: (e, v), 103: (e[:9], v[:9])}, tmp_path, 250550) == 20018
-    listing = json.loads((tmp_path / "250550.json").read_text())
-    files = {p.stem: json.loads(p.read_text()) for p in (tmp_path / "250550").iterdir()}
+    written, points = tool.json_files({51: (e[:9], v[:9]), 102: (e, v), 103: (e[:9], v[:9])}, 250550)
+    assert points == 20018
+    listing = json.loads(written.pop("250550.json"))
+    files = {name.removeprefix("250550/").removesuffix(".json"): json.loads(data) for name, data in written.items()}
     assert {mt: x["n"] for mt, x in listing.items()} == {"51": 9, "102": 20000, "103": 9}
     assert {mt: len(x["e"]) for mt, x in files.items()} == {"51": 9, "102": 20000, "103": 9}
     # a large reaction: an overview with its peak. A small one: all its points. A level: only in its own file
@@ -75,3 +90,34 @@ def test_the_files_of_a_target(tmp_path):
     assert max(listing["102"]["v"]) == 1000
     assert {k: listing["103"][k] for k in "ev"} == files["103"]
     assert listing["51"] == {"n": 9}
+
+
+@pytest.fixture(scope="module")
+def endf_file():
+    recipe = Reconstruct(tolerance=0.001) | (Keep() & Broaden(temperatures=[293.6], tolerance=0.001))
+    (data,) = tool.process(endf(25055).encode(), recipe, "test1-pointwise-v1")[293.6].endf.values()
+    return data
+
+
+def test_a_correct_endf_file(endf_file):
+    tool.check_endf(endf_file)
+
+
+@pytest.mark.parametrize("old, new", [
+    (b"5.446610+1", b"5.4466x0+1"),  # not a number
+    (b" 2.936000+2 0.000000+0", b" 2.936000+2 1.000000-3"),  # the tolerance of NJOY
+    (b"1        451", b"1        452"),  # a wrong list of the sections
+    (b"2525 3102    2", b"2525 3103    2"),  # a line of another reaction
+    (b"2525 3102    2", b"2525 3102    3"),  # a wrong line number
+])
+def test_a_wrong_endf_file_is_an_error(endf_file, old, new):
+    assert old in endf_file
+    with pytest.raises(Exception):
+        tool.check_endf(endf_file.replace(old, new, 1))
+
+
+def test_an_endf_file_that_is_not_complete_is_an_error(endf_file):
+    lines = endf_file.splitlines(keepends=True)
+    for wrong in (lines[:-1], lines[:100] + lines[101:]):
+        with pytest.raises(Exception):
+            tool.check_endf(b"".join(wrong))

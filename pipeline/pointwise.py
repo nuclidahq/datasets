@@ -1,15 +1,22 @@
 """
-The pointwise cross sections of one target: from its ENDF-6 file to its JSON files.
+The pointwise cross sections of one target, at each temperature: from its ENDF-6 file to its pointwise ENDF-6 file and
+its JSON files.
 
 rustjoy (NJOY2016 in Rust) makes the cross sections with the recipe of the library. Between two points the cross section
 is a straight line. The tolerance of NJOY has its default limits: up to 1 % where the cross section is so small between two
-resonances that it does not change the resonance integral. Then thin takes out the points that are not necessary (0.1 %).
+resonances that it does not change the resonance integral.
+
+The ENDF file has the cross sections of rustjoy, with no change. For the JSON files, thin takes out the points that are not
+necessary (0.1 %):
 
     <zai>.json       all the reactions of one target: {MT: {"n": the number of points, "e": eV, "v": barns}}. Fewer points
                      than "n": an overview, the first, last, lowest and highest point of each of 1200 intervals of the
                      energy (log), so that no resonance is lost in a plot. No points: a level of (n,n'), only in the
                      next file
     <zai>/<mt>.json  all the points of one reaction: "e" and "v"
+
+The results must have the same bytes on Linux, macOS and Windows. So there are no functions of numpy here that can round
+in another way on another system (np.log, np.interp), or their results are rounded.
 
 The ZAI is 10000 Z + 10 A + the number of the isomer (Co59: 270590, Am242m: 952421). MT is the ENDF number of a reaction.
 
@@ -18,16 +25,21 @@ only its levels (Be9 of JEFF-4.0: MT=875 to 890), and (n,n') from its levels: BR
 isomer that gives energy to the neutron (Ag118m of ENDF/B-VIII.0).
 """
 
+import hashlib
 import json
 import re
-from pathlib import Path
+from dataclasses import dataclass
 
 import numpy as np
 import rustjoy
+from endf_parserpy import EndfParserFactory
 
 THIN = 0.001
 STEP = 1e-5
 WIDTH = 81  # an ENDF line, with its end
+SYMBOLS = """n H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr
+Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl
+Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og""".split()
 
 TOTAL_MT, ELASTIC_MT, NONELASTIC_MT, INELASTIC_MT, N2N_MT = 1, 2, 3, 4, 16
 # the parts of the nonelastic cross section, with no part two times (NJOY makes the sums 4, 18 and 103 to 107)
@@ -68,11 +80,21 @@ def numbers(lines):
     return np.frombuffer(text.tobytes(), "S12").astype(float)
 
 
-def sections(pendf: bytes, wanted):
-    """{MT: (energies, values)} of the cross sections (MF=3) of a pointwise ENDF file"""
+def temperatures(pendf: bytes):
+    """{temperature in K: its lines, an array of bytes with one line in each row} of a pointwise ENDF file. It has one part
+    for each temperature, which starts with MF=1, MT=451"""
     if len(pendf) % WIDTH:
         raise ValueError("not an ENDF file with lines of 80 characters")
     lines = np.frombuffer(pendf, np.uint8).reshape(-1, WIDTH)
+    header = (lines[:, 70:75] == np.frombuffer(b" 1451", np.uint8)).all(axis=1)
+    starts = np.flatnonzero(header & ~np.append(False, header[:-1]))
+    # the last line is the end of the file
+    return {float(numbers(lines[start + 3:start + 4])[0]): lines[start:end]
+            for start, end in zip(starts, [*starts[1:], len(lines) - 1])}
+
+
+def sections(lines, wanted):
+    """{MT: (energies, values)} of the cross sections (MF=3) in the lines of one temperature"""
     lines = lines[(lines[:, 70] == ord(" ")) & (lines[:, 71] == ord("3"))]
     digits = lines[:, 72:75].astype(int) - ord("0")
     mts = (np.where(digits < 0, 0, digits) * [100, 10, 1]).sum(axis=1)
@@ -98,7 +120,11 @@ def value_at(energies, e, v):
     twice = np.flatnonzero(np.diff(energies) == 0)
     x[twice] = np.nextafter(x[twice], -np.inf)
     x[twice + 1] = np.nextafter(x[twice + 1], np.inf)
-    return np.interp(x, e, v, left=0, right=0)
+    k = np.clip(np.searchsorted(e, x, side="right") - 1, 0, len(e) - 2)
+    width = np.where(e[k + 1] > e[k], e[k + 1] - e[k], 1)
+    y = (v[k + 1] - v[k]) / width * (x - e[k]) + v[k]
+    y = np.where(x == e[k], v[k], np.where(x == e[-1], v[-1], y))
+    return np.where((x < e[0]) | (x > e[-1]), 0, y)
 
 
 def sum_of(found, parts):
@@ -177,12 +203,75 @@ def is_endf(data: bytes) -> bool:
     return len(lines) > 1 and re.fullmatch(rb"[ \d]{4} 1451", lines[1][66:75]) is not None
 
 
-def cross_sections(evaluation: rustjoy.Evaluation, recipe):
-    """{MT: (energies, values)} of the reactions of one evaluation, checked: the parts give the total"""
-    found = sections(recipe.run(evaluation, threads=1).to_bytes(), REACTIONS | NONELASTIC | N2N_LEVELS)
+def cross_sections(lines):
+    """{MT: (energies, values)} of the reactions at one temperature, checked: the parts give the total"""
+    found = sections(lines, REACTIONS | NONELASTIC | N2N_LEVELS)
     if TOTAL_MT in found:
         add_sums(found)
     return {mt: thin(*trim(e, v), THIN) for mt, (e, v) in sorted(found.items()) if mt in REACTIONS and v.any()}
+
+
+# ---------- the ENDF file ----------
+
+def rows(texts: list[str], place: str) -> bytes:
+    """the ENDF lines of one section, with their numbers. place is its MAT, MF and MT (9 characters)"""
+    return "".join(f"{text:66s}{place}{n:5d}\n" for n, text in enumerate(texts, 1)).encode("ascii")
+
+
+def original_header(data: bytes) -> list[str]:
+    """the first 5 text lines of an evaluation, which have a fixed form: the nuclide, laboratory, date, authors, ..."""
+    lines = [line[:66].decode("ascii", "replace").replace("\ufffd", "?") for line in data.splitlines()[5:10]]
+    return [f"{line:66s}" for line in lines]
+
+
+def endf_file(lines, original: bytes, notes: list[str]) -> bytes:
+    """an ENDF-6 file with the lines of one temperature. NJOY makes a PENDF file, which has some differences from ENDF-6:
+      - its description (MF=1, MT=451): written again here, with the text lines of the original file and notes
+      - MF=2, MT=152, which is only for NJOY: left out
+      - the number 99 in the first line of each cross section (MF=3): it must be 0"""
+    only_njoy = (lines[:, 70:75] == np.frombuffer(b" 2152", np.uint8)).all(axis=1)
+    lines = lines[~(only_njoy | np.append(False, only_njoy[:-1]))]  # with the line that ends the section
+    first = ((lines[:, 70:72] == np.frombuffer(b" 3", np.uint8)).all(axis=1)
+             & (lines[:, 75:80] == np.frombuffer(b"    1", np.uint8)).all(axis=1))
+    lines[first, 33:44] = np.frombuffer(b"          0", np.uint8)
+    end = int(np.argmin((lines[:, 70:75] == np.frombuffer(b" 1451", np.uint8)).all(axis=1)))
+    old = [line.tobytes().decode("ascii") for line in lines[:end]]
+    texts, sections = int(old[3][44:55]), int(old[3][55:66])
+    listing = [line[:66] for line in old[4 + texts:4 + texts + sections]
+               if line[22:44].split() not in (["1", "451"], ["2", "152"])]
+    text = original_header(original) + notes
+    size = 4 + len(text) + 1 + len(listing)
+    new = [line[:66] for line in old[:3]] + [
+        # the temperature. The second number must be 0: NJOY has its tolerance there
+        f"{old[3][:11]} 0.000000+0{old[3][22:44]}{len(text):11d}{1 + len(listing):11d}",
+        *text, f"{'':22s}{1:11d}{451:11d}{size:11d}{0:11d}", *listing]
+    return (f"{notes[0]:66s}   1 0  0    0\n".encode("ascii") + rows(new, old[0][66:75]) + lines[end:].tobytes()
+            + f"{'':66s}  -1 0  0    0\n".encode())
+
+
+def check_endf(file: bytes):
+    """an error if this is not a correct ENDF-6 file. endf-parserpy (IAEA) reads each number of it, with its strict rules. It
+    does not check the line numbers, and the list of the sections in MF=1, MT=451: this is done here"""
+    EndfParserFactory.create(
+        select="cpp", endf_format="endf6", ignore_number_mismatch=False, ignore_zero_mismatch=False,
+        ignore_varspec_mismatch=False, accept_spaces=False, ignore_blank_lines=False, ignore_send_records=False,
+        ignore_missing_tpid=False, accept_nan_inf=False, accept_d_exponent=False, accept_non_ascii=False,
+        validate_control_records=True).parse(file.decode("ascii").splitlines())
+
+    lines = file.decode("ascii").splitlines()
+    if any(len(line) != WIDTH - 1 for line in lines):
+        raise ValueError("a line does not have 80 characters")
+    count = {}
+    for line in lines[1:-1]:
+        section = int(line[70:72]), int(line[72:75])
+        if section[1]:
+            count[section] = count.get(section, 0) + 1
+        if int(line[75:]) != (count[section] if section[1] else 99999 if section[0] else 0):
+            raise ValueError(f"a wrong line number: {line}")
+    texts, sections = int(lines[4][44:55]), int(lines[4][55:66])
+    listing = [tuple(int(line[k:k + 11]) for k in (22, 33, 44)) for line in lines[5 + texts:5 + texts + sections]]
+    if listing != [(*section, n) for section, n in count.items()]:
+        raise ValueError("the list of the sections in MF=1, MT=451 is not correct")
 
 
 # ---------- the JSON files ----------
@@ -192,10 +281,10 @@ def digits(values, n):
     return [int(x) if x.is_integer() and abs(x) < 1e15 else x for x in (float(f"{v:.{n - 1}e}") for v in values.tolist())]
 
 
-def overview(e, v):
+def overview(e, v, intervals=INTERVALS):
     """the index of the first, last, lowest and highest point of each interval of the energy"""
-    x = np.log(e)
-    part = np.minimum(((x - x[0]) / (x[-1] - x[0]) * INTERVALS).astype(int), INTERVALS - 1)
+    edges = digits(np.geomspace(e[0], e[-1], intervals + 1)[1:-1], OVERVIEW_DIGITS[0])
+    part = np.searchsorted(edges, e, side="right")
     starts = np.flatnonzero(np.diff(part, prepend=-1))
     ends = np.append(starts[1:], len(e))
     keep = set(starts.tolist()) | set((ends - 1).tolist())
@@ -205,35 +294,59 @@ def overview(e, v):
     return sorted(keep)
 
 
-def dump(path: Path, obj):
-    path.write_text(json.dumps(obj, separators=(",", ":"), allow_nan=False))
+def dump(obj) -> bytes:
+    return json.dumps(obj, separators=(",", ":"), allow_nan=False).encode()
 
 
-def write(found, out: Path, zai: int) -> int:
-    """the files of one target; returns its number of points"""
-    folder = out / str(zai)
-    folder.mkdir()  # an error if there is a second evaluation of a target
-    listing = {}
+def json_files(found, zai: int):
+    """({name: contents} of the JSON files of one target, its number of points)"""
+    files, listing = {}, {}
     for mt, (e, v) in found.items():
         points = {"e": digits(e, ENERGY_DIGITS), "v": digits(v, DIGITS)}
-        dump(folder / f"{mt}.json", points)
+        files[f"{zai}/{mt}.json"] = dump(points)
         if mt in LEVELS:
             points = {}
         elif len(e) > SMALL:
             keep = overview(e, v)
             points = {key: digits(x[keep], n) for key, x, n in zip("ev", (e, v), OVERVIEW_DIGITS)}
         listing[mt] = {"n": len(e), **points}
-    dump(out / f"{zai}.json", listing)
-    return sum(x["n"] for x in listing.values())
+    return {f"{zai}.json": dump(listing), **files}, sum(x["n"] for x in listing.values())
 
 
-def process(data: bytes, recipe, out: Path):
-    """write the files of the target of an ENDF file: (its ZAI, its number of points), or None if it is not a neutron
-    evaluation"""
+# ---------- all the files of a target ----------
+
+@dataclass(frozen=True)
+class Target:
+    """The files of one target at one temperature: {name: contents}"""
+    zai: int
+    points: int
+    endf: dict[str, bytes]
+    json: dict[str, bytes]
+
+
+def nuclide(za: int, isomer: int) -> str:
+    """Co59, Am242m"""
+    return f"{SYMBOLS[za // 1000]}{za % 1000}{' mnopq'[isomer].strip()}"
+
+
+def process(data: bytes, recipe, release: str) -> dict[float, Target]:
+    """{temperature in K: the files of the target} of an ENDF file; empty if it is not a neutron evaluation"""
     if not is_endf(data):
-        return None
+        return {}
     evaluation = rustjoy.Evaluation.from_bytes(data)
     if evaluation.kind != "neutron":
-        return None
-    zai = round(evaluation.za) * 10 + evaluation.isomer
-    return zai, write(cross_sections(evaluation, recipe), out, zai)
+        return {}
+    za = round(evaluation.za)
+    zai = za * 10 + evaluation.isomer
+    targets = {}
+    # the recipe gives the data at 0 K, and the data at all the other temperatures
+    for result in recipe.run(evaluation, threads=1):
+        for temperature, lines in temperatures(result.to_bytes()).items():
+            files, points = json_files(cross_sections(lines), zai)
+            endf = endf_file(lines, data, [
+                f"Pointwise cross sections at {temperature:g} K", f"Release {release} of github.com/nuclidahq/datasets",
+                f"Made with rustjoy {rustjoy.__version__} (NJOY2016), RECONR{' and BROADR' if temperature else ''}",
+                "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest()])
+            check_endf(endf)
+            targets[temperature] = Target(zai, points, {f"{nuclide(za, evaluation.isomer)}.endf": endf}, files)
+    return targets

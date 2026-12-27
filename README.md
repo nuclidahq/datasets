@@ -9,76 +9,128 @@ You can plot this data at [data.nuclida.com](https://data.nuclida.com).
 
 | Library | Targets | Script |
 |---|---|---|
-| ENDF/B-VIII.1 | 558 | [endfbviii1.py](libraries/endfbviii1.py) |
-| JEFF-4.0 | 593 | [jeff40.py](libraries/jeff40.py) |
+| ENDF/B-VIII.1 | 558 | [endfbviii1.py](libraries/pointwise/endfbviii1.py) |
+| JEFF-4.0 | 593 | [jeff40.py](libraries/pointwise/jeff40.py) |
+| TENDL-2025 | 2850 | [tendl2025.py](libraries/pointwise/tendl2025.py) |
 
-All data is pointwise at 293.6 K, with a tolerance of 0.1 %.
+All data is pointwise, at 0, 293.6, 600 and 900 K, with a tolerance of 0.1 %.
 
 ## Download
 
-Get the files from the [releases page](https://github.com/nuclidahq/datasets/releases). Each library is one `.tar.gz` file:
+Get the files from the [releases page](https://github.com/nuclidahq/datasets/releases). A release has one library, with one
+file for each temperature and format:
 
 ```
-endfbviii1/
-  NOTICE.txt         origin, licence and citation of the data
-  library.json       name, targets, source and processing details
-  270590.json        all reactions of Co59, for plotting
+<library>-pointwise-<temperature>-v<version>-<format>.tar.gz
+```
+
+| Example | Contents |
+|---|---|
+| `jeff40-pointwise-293K-v2-endf.tar.gz` | ENDF-6 files, one per nuclide: `Co59.endf`, `Am242m.endf` |
+| `jeff40-pointwise-293K-v2-json.tar.gz` | JSON files, one per reaction, made for the plots of data.nuclida.com |
+| `jeff40-pointwise-v2-plots.pdf` | plots of all reactions of every nuclide, at all temperatures |
+| `jeff40-pointwise-v2.py` | the script that made the release |
+
+The file names have no decimals: `293K` is 293.6 K.
+
+Use the ENDF files for calculations and with other nuclear data tools.
+
+The version is the version of our data, not of the library. It goes up by one when anything in the files changes. A published
+release never changes.
+
+### ENDF files
+
+These are pointwise ENDF-6 files. The cross sections are in MF=3, as calculated by rustjoy. The header (MF=1, MT=451) has
+the header of the original file, the release, the rustjoy version, and the SHA-256 of the original file.
+
+Every file is checked with [endf-parserpy](https://github.com/IAEA-NDS/endf-parserpy), the ENDF-6 parser of the IAEA, with its
+strict settings.
+
+The files have no heating, no probability tables and no thermal scattering data. For angular distributions and other data, use
+the original evaluation.
+
+### JSON files
+
+```
+jeff40-pointwise-293K-v2-json/
+  270590.json        all reactions of Co59, with a reduced set of points
   270590/102.json    Co59 (n,γ), all points
 ```
-
-Files are named by nuclide and reaction:
 
 - **Nuclide:** 10000 × Z + 10 × A + isomer. Co59 is `270590`, Am242m is `952421`.
 - **Reaction:** the ENDF MT number. `1` is total, `2` elastic, `18` fission, `102` (n,γ).
 
-To read a cross section in Python:
-
 ```python
 import json
 
-data = json.load(open("endfbviii1/270590/102.json"))
+data = json.load(open("jeff40-pointwise-293K-v2-json/270590/102.json"))
 energy = data["e"]  # eV
 sigma = data["v"]   # barns
 ```
 
-Interpolate linearly between points. The cross section is zero outside the energy range of the file.
-
-The files for plotting (`270590.json`) hold a reduced set of points for large reactions. Use the files in the folder for
-calculations.
+Interpolate linearly between points. The cross section is zero outside the energy range of the file. Points that are not
+needed within 0.1 % are removed.
 
 ## Process a library yourself
 
-Install [uv](https://docs.astral.sh/uv/), clone this repository, then run the script of the library:
+You need [uv](https://docs.astral.sh/uv/) and [Rust](https://rustup.rs). Clone this repository, then run the script of the
+library:
 
 ```bash
-uv run libraries/endfbviii1.py
+uv run libraries/pointwise/jeff40.py
 ```
 
-This downloads the ENDF files, processes them, and writes the result to `build/endfbviii1/release/`. It takes a few minutes
-on a laptop.
+This downloads the original ENDF files, processes them, and writes the result to `build/pointwise/jeff40/release/`. It takes
+about 10 minutes on 4 cores.
 
-If you already have the ENDF archive, put it in `build/downloads/` under the name given in the script. It must be the same
-file: the script checks its SHA-256.
+If you already have the original archive, put it in `build/downloads/` under the name given in the script.
 
 The processing is the same for every library:
 
 1. Reconstruct the cross sections from the resonance parameters (NJOY RECONR).
-2. Broaden them to 293.6 K (NJOY BROADR).
-3. Remove points that are not needed within 0.1 %.
-4. Check that elastic + nonelastic equals the total within 1 %.
+2. Broaden them to 293.6, 600 and 900 K (NJOY BROADR). The 0 K data skips this step.
+3. Check that elastic + nonelastic equals the total within 1 %.
+4. Write the ENDF files, and the JSON files with fewer points.
+5. Check that every ENDF file is valid ENDF-6.
 
-The script stops if any nuclide fails or is missing. The versions of rustjoy and its dependencies are fixed in `uv.lock`.
+The script stops if any nuclide fails or is missing.
+
+To make the PDF with the plots, you also need LaTeX (`pdflatex`):
+
+```bash
+uv run --group report python -m pipeline.report build/pointwise/jeff40/release
+```
+
+## Reproducibility
+
+Everything that has an effect on the data is fixed:
+
+- **Original files:** the script has their address and SHA-256. It stops if the file is different.
+- **rustjoy:** `uv.lock` has its version and SHA-256. uv builds it from source with the `pure-libm` option, so that it gives
+  the same results on Linux, macOS and Windows.
+- **Settings:** they are all in the script of the library.
+
+Each download has a `library.json` with this information, and a copy of the script. The code of a release is at the Git tag
+with the same name.
+
+To compare your files with a release, use `SHA256SUMS-tar`. It has the checksums of the `.tar` files, because the compression
+can differ between systems:
+
+```bash
+gunzip -c jeff40-pointwise-293K-v2-endf.tar.gz | sha256sum
+```
 
 ## Repository
 
 | Folder | Contents |
 |---|---|
-| `libraries/` | one script per library: source, recipe and version |
+| `libraries/pointwise/` | one script per library: source, recipe and version |
 | `pipeline/` | the code shared by all libraries |
-| `tests/` | run with `uv run pytest` |
+| `tests/` | run with `uv run --group report pytest` |
 
 To publish new data, increase `version` in the script and run the
-[release workflow](.github/workflows/release.yml).
+[release workflow](.github/workflows/release.yml). It builds the library on Linux, macOS and Windows, and publishes it only if
+all three give the same data.
 
 ## Licence
 
@@ -88,5 +140,6 @@ The code in this repository is under the [MIT licence](LICENSE). The data is not
 |---|---|---|
 | ENDF/B-VIII.1 | no licence text given by the NNDC; citation requested | [10.11578/endf/2571022](https://doi.org/10.11578/endf/2571022) |
 | JEFF-4.0 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [10.82555/e9ajn-a3p20](https://doi.org/10.82555/e9ajn-a3p20) |
+| TENDL-2025 | no licence text found; citation requested | [10.1016/j.nds.2019.01.002](https://doi.org/10.1016/j.nds.2019.01.002) |
 
 Each download has a `NOTICE.txt` with this information.
