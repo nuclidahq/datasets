@@ -152,6 +152,13 @@ def test_the_q_value_of_a_sum_is_that_of_its_first_level(built):
     assert f.q[4][1] == max(f.q[mt][1] for mt in checks.LEVELS & f.q.keys()) < 0
 
 
+def test_a_resonance_over_the_end_of_the_range(good):
+    """the range ends at 0.8 of the resolved resonances: here on the side of the only resonance"""
+    files = {t: replace(f, resonances=(RESONANCE - 0.3) / 0.8) for t, f in good.items()}
+    assert checks.peaks_fall(files) is None
+    assert checks.peaks_fall(good) == []
+
+
 def test_neighbours():
     energy = {"Co59": (27059, 0, {102: 7.492e6}), "Co60": (27060, 0, {16: -7.492e6, 102: 9.3e6}), "Co61": (27061, 0, {16: -8e6}),
               "Co58m": (27058, 1, {102: 1e6}), "Fe56": (26056, 0, {102: 7.6e6})}

@@ -418,14 +418,16 @@ def peaks_fall(files):
     e, v = cold.xs[102]
     low = valley(e, v)
     top = doppler_range(cold)
-    inside = np.flatnonzero((e > 1.5 * low) & (e < top))
+    # complete resonances only: not the side of one that is over the end of the range
+    inside = np.flatnonzero((e[1:-1] > 1.5 * low) & (e[1:-1] < top) & (v[1:-1] > v[2:]) & (v[1:-1] >= v[:-2])) + 1
     if not len(inside):
         return None
     peak = inside[np.argmax(v[inside])]
     # a resonance: much more than 1/v
     if v[peak] * math.sqrt(e[peak]) < 5 * value_at(np.array([low]), e, v)[0] * math.sqrt(low):
         return None
-    near = 0.8 * e[peak], min(1.25 * e[peak], top)  # without a resonance that is cut off at the end of the range
+    width = math.sqrt(4 * e[peak] * BOLTZMANN * max(files) / cold.awr)  # of the broadening
+    near = e[peak] - 2 * width, min(e[peak] + 2 * width, top)
     for t, f in files.items():
         x, y = f.xs[102]
         highest = y[(x > near[0]) & (x < near[1])].max(initial=0)
