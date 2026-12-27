@@ -212,9 +212,14 @@ def cross_sections(lines):
 
 # ---------- the ENDF file ----------
 
+def line_number(n: int) -> int:
+    """the number of the n-th line of a section: it has 5 characters, so it starts again at 1 after 99999"""
+    return (n - 1) % 99999 + 1
+
+
 def rows(texts: list[str], place: str) -> bytes:
     """the ENDF lines of one section, with their numbers. place is its MAT, MF and MT (9 characters)"""
-    return "".join(f"{text:66s}{place}{n:5d}\n" for n, text in enumerate(texts, 1)).encode("ascii")
+    return "".join(f"{text:66s}{place}{line_number(n):5d}\n" for n, text in enumerate(texts, 1)).encode("ascii")
 
 
 def number(x: float) -> str:
@@ -256,12 +261,15 @@ def endf_file(lines, original: bytes, notes: list[str]) -> bytes:
     """an ENDF-6 file with the lines of one temperature. NJOY makes a PENDF file, which has some differences from ENDF-6:
       - its description (MF=1, MT=451): written again here, with the text lines of the original file and notes
       - MF=2, MT=152, which is only for NJOY: left out
-      - the number 99 in the first line of each cross section (MF=3): it must be 0"""
+      - the last 4 numbers in the first line of each cross section (MF=3): they must be 0. NJOY has a 99 there, and the
+        original file of O17 of ENDF/B-VIII.1 a 1"""
     only_njoy = (lines[:, 70:75] == np.frombuffer(b" 2152", np.uint8)).all(axis=1)
     lines = lines[~(only_njoy | np.append(False, only_njoy[:-1]))]  # with the line that ends the section
-    first = ((lines[:, 70:72] == np.frombuffer(b" 3", np.uint8)).all(axis=1)
-             & (lines[:, 75:80] == np.frombuffer(b"    1", np.uint8)).all(axis=1))
-    lines[first, 33:44] = np.frombuffer(b"          0", np.uint8)
+    # not from the line number: it starts again at 1 after 99999 lines
+    first = np.append(True, (lines[1:, 70:75] != lines[:-1, 70:75]).any(axis=1))
+    first &= (lines[:, 70:72] == np.frombuffer(b" 3", np.uint8)).all(axis=1)
+    first &= (lines[:, 72:75] != np.frombuffer(b"  0", np.uint8)).any(axis=1)
+    lines[first, 22:66] = np.frombuffer(b"          0" * 4, np.uint8)
     end = int(np.argmin((lines[:, 70:75] == np.frombuffer(b" 1451", np.uint8)).all(axis=1)))
     old = [line.tobytes().decode("ascii") for line in lines[:end]]
     texts, sections = int(old[3][44:55]), int(old[3][55:66])
@@ -296,7 +304,7 @@ def check_endf(file: bytes):
         section = int(line[70:72]), int(line[72:75])
         if section[1]:
             count[section] = count.get(section, 0) + 1
-        if int(line[75:]) != (count[section] if section[1] else 99999 if section[0] else 0):
+        if int(line[75:]) != (line_number(count[section]) if section[1] else 99999 if section[0] else 0):
             raise ValueError(f"a wrong line number: {line}")
     texts, sections = int(lines[4][44:55]), int(lines[4][55:66])
     listing = [tuple(int(line[k:k + 11]) for k in (22, 33, 44)) for line in lines[5 + texts:5 + texts + sections]]

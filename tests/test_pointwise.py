@@ -146,3 +146,22 @@ def test_an_endf_file_that_is_not_complete_is_an_error(endf_file):
     for wrong in (lines[:-1], lines[:100] + lines[101:]):
         with pytest.raises(Exception):
             tool.check_endf(b"".join(wrong))
+
+
+def test_a_section_with_more_than_99999_lines():
+    """the line numbers start again at 1, and no value changes"""
+    recipe = Reconstruct(tolerance=0.001) | (Keep() & Broaden(temperatures=[293.6], tolerance=0.001))
+    lines = tool.temperatures(recipe.run(rustjoy.Evaluation.from_bytes(endf(25055).encode()))[1].to_bytes())[293.6]
+    place = np.flatnonzero((lines[:, 70:75] == np.frombuffer(b" 3102", np.uint8)).all(axis=1))
+    head, table = (lines[k].tobytes().decode() for k in place[:2])
+    n = 300_003
+    e, v = np.linspace(1, 9e6, n), np.linspace(1, 2, n)
+    values = "".join(tool.number(x) for pair in zip(e.tolist(), v.tolist()) for x in pair)
+    long = tool.rows([head[:66], f"{table[:55]}{n:11d}", f"{n:11d}{2:11d}",
+                      *(values[k:k + 66] for k in range(0, len(values), 66))], head[66:75])
+    long = np.frombuffer(long, np.uint8).reshape(-1, tool.WIDTH)
+    assert len(long) > 100_000 and long[99_999].tobytes().endswith(b"    1\n")
+    file = tool.endf_file(np.concatenate([lines[:place[0]], long, lines[place[-1] + 1:]]), endf(25055).encode(), ["a note"])
+    tool.check_endf(file)
+    x, y = tool.sections(np.frombuffer(file, np.uint8).reshape(-1, tool.WIDTH), {102})[102]
+    assert np.allclose(x, e, rtol=1e-6, atol=0) and np.allclose(y, v, rtol=1e-6, atol=0)
