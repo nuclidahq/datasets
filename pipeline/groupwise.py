@@ -18,6 +18,7 @@ level (0 is the ground state), and for MT=5 the number of the isomer.
 """
 
 import hashlib
+import re
 from itertools import groupby
 from pathlib import Path
 
@@ -153,6 +154,33 @@ def endf_file(found: list[tuple[str, list[str]]], original: bytes, notes: list[s
     return b"".join(out) + f"{empty}   0 0  0    0\n{empty}  -1 0  0    0\n".encode()
 
 
+CALCULATED = " 3", "10"  # the files (MF) with the results of the processing
+NOT_ZERO = re.compile(r'contain the value 0 but found.*\(field (\d), columns.*"(.{80})"', re.DOTALL)
+
+
+def empty_fields(write, found: list[tuple[str, list[str]]]) -> tuple[bytes, list[str]]:
+    """(the file, the changed sections) of write(sections, changed), which is then a correct ENDF-6 file. Some
+    originals have a number in a field that has no meaning and must be 0. It is made 0, but only in the sections that come from
+    the original without a change: not in the cross sections"""
+    changed = []
+    while True:
+        file = write(found, changed)
+        try:
+            check_endf(file)
+            return file, changed
+        except RuntimeError as error:
+            problem = NOT_ZERO.search(str(error))
+            if not problem or problem[2][70:75] == " 1451" or problem[2][70:72] in CALCULATED:
+                raise
+        field, line = 11 * int(problem[1]), problem[2]
+        section, number = line[66:75], int(line[75:])
+        zero = f"{' 0.000000+0' if field <= 22 else 0:>11}"
+        found = [(place, texts if place != section else [
+            f"{text[:field - 11]}{zero}{text[field:]}" if n == number else text for n, text in enumerate(texts, 1)])
+            for place, texts in found]
+        changed = sorted({*changed, section})
+
+
 def tape_of(file: bytes) -> bytes:
     """the file without its first and last line, for a tape with many nuclides"""
     return file[file.index(b"\n") + 1:file.rindex(b"\n", 0, -1) + 1]
@@ -252,16 +280,24 @@ def cross_sections(found: list[tuple[str, list[str]]]) -> dict[str, list[dict]]:
     return {"reactions": list(not_zero(reactions)), "products": list(not_zero(products))}
 
 
-def check_data(file: bytes, found: list[tuple[str, list[str]]], changed: list[int] = ()):
-    """an error if the ENDF file does not have each line of rustjoy. The differences that endf_file and complete_sums make are
-    permitted"""
+def check_data(file: bytes, found: list[tuple[str, list[str]]], changed: list[int] = (), emptied: list[str] = ()):
+    """an error if the ENDF file does not have each line of rustjoy. The differences that endf_file, complete_sums and
+    empty_fields make are permitted"""
     without = {" 1451", " 2152", *(f" 3{mt:3d}" for mt in changed)}
 
     def data(all_sections):
         return [(place, [texts[0][:22 if place[4:6] == " 3" else 66], *texts[1:]]) for place, texts in all_sections
                 if place[4:] not in without]
 
-    if data(sections(file.decode("ascii"))) != data(found):
+    def same(new: list[str], old: list[str]) -> bool:
+        """the same numbers, but a new number can be 0"""
+        return len(new) == len(old) and all(
+            a[k:k + 11] == b[k:k + 11] or mt5.number(a[k:k + 11]) == 0
+            for a, b in zip(new, old, strict=True) if a != b for k in range(0, 66, 11))
+
+    new, old = data(sections(file.decode("ascii"))), data(found)
+    if [place for place, _ in new] != [place for place, _ in old] or not all(
+            a == b or (place in emptied and same(a, b)) for (place, a), (_, b) in zip(new, old, strict=True)):
         raise ValueError("not the data of rustjoy")
 
 
@@ -284,13 +320,13 @@ def process(data: bytes, steps, release: str) -> dict[float, Target]:
     temperature = mt5.number(found[0][1][3][:11])
     complete, changed = complete_sums(found)
     values = cross_sections(complete)
-    endf = endf_file(complete, data, [
+    endf, emptied = empty_fields(lambda now, emptied: endf_file(now, data, [
         f"Cross sections in the UKAEA {GROUPS} groups at {temperature:g} K", f"Release {release} of github.com/nuclidahq/datasets",
         f"Made with rustjoy {rustjoy.__version__} (PREPRO, NJOY2016), GROUPIE, weight 1/E",
         "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest(),
-        *(f"MT={mt} is the sum of its parts: the original has other values" for mt in changed)])
-    check_endf(endf)
-    check_data(endf, found, changed)
+        *(f"MT={mt} is the sum of its parts: the original has other values" for mt in changed),
+        *(f"MF={int(x[4:6])}, MT={int(x[6:])} of the original: fields that must be 0 are 0 here" for x in emptied)]), complete)
+    check_data(endf, found, changed, emptied)
     count = sum(len(x["v"]) for items in values.values() for x in items)
     return {temperature: Target(zai, count, {f"{nuclide(za, evaluation.isomer)}.endf": endf}, {f"{zai}.json": dump(values)},
                                 tape_of(endf))}

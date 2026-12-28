@@ -94,6 +94,33 @@ def test_the_error_of_a_step(tmp_path, monkeypatch):
         build(library(tmp_path, files, kind="groupwise", temperatures=[293.6], recipe=groupwise.recipe(293.6)), SCRIPT)
 
 
+def test_a_field_that_must_be_zero():
+    """some originals have another number there: this is made 0, but not in the cross sections"""
+    def with_number(place, line, column):
+        lines = MN55.splitlines(True)
+        k = next(k for k, text in enumerate(lines) if text[70:75] == place) + line
+        lines[k] = f"{lines[k][:column]}{7:11d}{lines[k][column + 11:]}"
+        return "".join(lines).encode()
+
+    def files(data):
+        (target,) = groupwise.process(data, groupwise.recipe(293.6), RELEASE).values()
+        return target.endf["Mn55.endf"].decode().splitlines(), target.json
+
+    (good, values), (fixed, same) = files(MN55.encode()), files(with_number(" 2151", 3, 22))
+    assert same == values
+    assert any("MF=2, MT=151 of the original: fields that must be 0 are 0 here" in line for line in fixed)
+    assert [x for x in good if x[70:75] != " 1451"][1:] == [x for x in fixed if x[70:75] != " 1451"][1:]
+
+    # a wrong field in a cross section is an error of the processing
+    def wrong(found, changed):
+        file = "\n".join(good) + "\n"
+        place = next(line for line in good if line[70:75] == " 3102")
+        return file.replace(place, f"{place[:22]}{7:11d}{place[33:]}").encode()
+
+    with pytest.raises(RuntimeError, match="contain the value 0"):
+        groupwise.empty_fields(wrong, [])
+
+
 def test_the_tape_is_in_the_order_of_the_nuclides(tmp_path):
     tape = build.__globals__["Tape"](tmp_path, tmp_path / "x.reac.gz", "title")
     for zai, text in ((922350, b"U"), (10010, b"H"), (471101, b"m"), (471100, b"g")):
@@ -195,6 +222,17 @@ def test_the_build_finds_a_changed_value(built):
     with pytest.raises(ValueError, match="not the data of rustjoy"):
         groupwise.check_data(data, found)
     groupwise.check_data(data, found, [102])
+    # a number of the original can be 0, but not another number
+    groupwise.check_data(data, sections := groupwise.sections(data.decode()))
+    k = next(k for k, (place, _) in enumerate(sections) if place[4:] == " 2151")
+    line = sections[k][1][3]
+    sections[k][1][3] = f"{line[:22]}{7:11d}{line[33:]}"
+    with pytest.raises(ValueError, match="not the data of rustjoy"):
+        groupwise.check_data(data, sections)
+    groupwise.check_data(data, sections, emptied=[sections[k][0]])
+    sections[k][1][3] = f"{line[:11]}{7:11d}{line[22:]}"
+    with pytest.raises(ValueError, match="not the data of rustjoy"):
+        groupwise.check_data(data, sections, emptied=[sections[k][0]])
 
 
 # ---------- the products of MT=5 ----------
