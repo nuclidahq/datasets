@@ -14,7 +14,7 @@ import os
 import tarfile
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -47,7 +47,8 @@ class File:
     highest: float  # the highest energy
     resonances: float  # the end of the resolved resonances (LIGHTEST if there are none)
     q: dict  # {MT: (QM, QI)}
-    xs: dict  # {MT: (energies, values)}
+    xs: dict  # {MT: (energies, values)}, or {MT: the values of all the groups} for a groupwise file
+    products: dict = field(default_factory=dict)  # {(MT, ZA, state): the values of all the groups}, only groupwise
 
     @property
     def radius(self) -> float:
@@ -295,7 +296,7 @@ def thresholds(files):
 
 
 def level_order(files):
-    f = files[0]
+    f = files[min(files)]
     q = [(mt, f.q[mt][1]) for mt in sorted(LEVELS - {91}) if mt in f.q]
     if len(q) < 2:
         return None
@@ -303,7 +304,7 @@ def level_order(files):
 
 
 def light_particles(files):
-    q, problems, found = files[0].q, [], False
+    q, problems, found = files[min(files)].q, [], False
     for one, two, energy in BINDING:
         if one in q and two in q:
             found = True
@@ -314,7 +315,7 @@ def light_particles(files):
 
 
 def neutrons_out(files):
-    q = files[0].q
+    q = files[min(files)].q
     chain = [(mt, q[mt][0]) for mt in (102, 16, 17, 37, 152, 153, 160, 161) if mt in q]
     if len(chain) < 2:
         return None
@@ -322,7 +323,7 @@ def neutrons_out(files):
 
 
 def fission_energy(files):
-    f = files[0]
+    f = files[min(files)]
     if 18 not in f.q:
         return None
     q = f.q[18][0] / 1e6
@@ -556,7 +557,17 @@ CHECKS = [
 ]
 
 
-def check_nuclide(name: str, data: dict[float, bytes]):
+@dataclass
+class Suite:
+    """the checks for one kind of release"""
+    checks: list[Check]
+    read: Callable  # (name, ENDF file) -> File
+
+
+POINTWISE = Suite(CHECKS, read)
+
+
+def check_nuclide(name: str, data: dict[float, bytes], suite: Suite = POINTWISE):
     """(name, {check: its problems, or None if it is not for this nuclide}, (ZA, isomer, {MT: Q})) for the files of a nuclide at
     all the temperatures"""
     broken = []
@@ -565,10 +576,10 @@ def check_nuclide(name: str, data: dict[float, bytes]):
             check_endf(content)
         except Exception as error:
             broken.append(f"{t:g} K: {str(error).splitlines()[0]}")
-    files = {t: read(name, content) for t, content in data.items()}
-    found = {check.id: check.run(files) for check in CHECKS} | {endf_format.__name__: broken}
+    files = {t: suite.read(name, content) for t, content in data.items()}
+    found = {check.id: check.run(files) for check in suite.checks} | {endf_format.__name__: broken}
     found[identity.__name__] += [f"the header has {f.temperature:g} K, not {t:g} K" for t, f in files.items() if f.temperature != t]
-    f = files[0]
+    f = files[min(files)]
     return name, found, (f.za, f.isomer, {mt: q for mt, (q, _) in f.q.items()})
 
 
@@ -585,12 +596,12 @@ def nuclides(archives: dict[float, Path]):
                                                for t, stream, member in zip(archives, streams, members)}
 
 
-def check_release(archives: dict[float, Path]) -> dict[str, dict]:
+def check_release(archives: dict[float, Path], suite: Suite = POINTWISE) -> dict[str, dict]:
     """{nuclide: {check: its problems, or None}} for the archives with the ENDF files at each temperature"""
     results, tasks = [], set()
     with ProcessPoolExecutor() as pool:
         for name, data in nuclides(archives):
-            tasks.add(pool.submit(check_nuclide, name, data))
+            tasks.add(pool.submit(check_nuclide, name, data, suite))
             if len(tasks) > 2 * os.cpu_count():
                 done, tasks = wait(tasks, return_when=FIRST_COMPLETED)
                 results += [task.result() for task in done]
@@ -599,9 +610,12 @@ def check_release(archives: dict[float, Path]) -> dict[str, dict]:
     return {name: found | {neighbours.__name__: others[name]} for name, found, _ in results}
 
 
-def markdown() -> str:
+def markdown(groupwise: list[Check]) -> str:
     """the list of the checks, for CHECKS.md"""
-    rows = [f"| {x.group} | {x.name} | {x.text} | `{x.id}` |" for x in CHECKS]
+    def table(checks):
+        return ["| Group | Check | What is correct | ID |", "|---|---|---|---|",
+                *(f"| {x.group} | {x.name} | {x.text} | `{x.id}` |" for x in checks)]
+
     return "\n".join([
         "# Checks", "",
         "Every nuclide of a release has these checks of its ENDF files, at all the temperatures. The results are in the report",
@@ -614,8 +628,11 @@ def markdown() -> str:
         "R is the radius of the nucleus, and ƛ the wave length of the neutron divided by 2π.", "",
         "The build also compares every line of data with the output of rustjoy. A difference there, or a file that is not valid",
         "ENDF-6, stops the release.", "",
-        "| Group | Check | What is correct | ID |", "|---|---|---|---|", *rows, ""])
+        "## Pointwise", "", *table(CHECKS), "",
+        "## Groupwise", "", *table(groupwise), ""])
 
 
 if __name__ == "__main__":
-    (Path(__file__).parent.parent / "CHECKS.md").write_bytes(markdown().encode())
+    from .group_checks import CHECKS as GROUPWISE
+
+    (Path(__file__).parent.parent / "CHECKS.md").write_bytes(markdown(GROUPWISE).encode())

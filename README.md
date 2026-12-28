@@ -7,21 +7,23 @@ You can plot this data at [data.nuclida.com](https://data.nuclida.com).
 
 ## Libraries
 
-| Library | Targets | Script |
+| Library | Targets | Scripts |
 |---|---|---|
-| ENDF/B-VIII.1 | 558 | [endfbviii1.py](libraries/pointwise/endfbviii1.py) |
-| JEFF-4.0 | 593 | [jeff40.py](libraries/pointwise/jeff40.py) |
-| TENDL-2025 | 2850 | [tendl2025.py](libraries/pointwise/tendl2025.py) |
+| ENDF/B-VIII.1 | 558 | [pointwise](libraries/pointwise/endfbviii1.py), [groupwise](libraries/groupwise/endfbviii1.py) |
+| JEFF-4.0 | 593 | [pointwise](libraries/pointwise/jeff40.py), [groupwise](libraries/groupwise/jeff40.py) |
+| TENDL-2025 | 2850 | [pointwise](libraries/pointwise/tendl2025.py), [groupwise](libraries/groupwise/tendl2025.py) |
 
-All data is pointwise, at 0, 293.6, 600 and 900 K, with a tolerance of 0.1 %.
+- **Pointwise:** the full cross sections at 0, 293.6, 600 and 900 K, with a tolerance of 0.1 %.
+- **Groupwise:** averages in the 1102 energy groups of UKAEA at 293.6 K, for activation and inventory calculations with
+  [NIS](https://github.com/nuclidahq/nis). It also has isomer production, gas production, heating and damage.
 
 ## Download
 
-Get the files from the [releases page](https://github.com/nuclidahq/datasets/releases). A release has one library, with one
-file for each temperature and format:
+Get the files from the [releases page](https://github.com/nuclidahq/datasets/releases). A release has one library, pointwise
+or groupwise, with one file for each temperature and format:
 
 ```
-<library>-pointwise-<temperature>-v<version>-<format>.tar.gz
+<library>-<pointwise or groupwise>-<temperature>-v<version>-<format>.tar.gz
 ```
 
 | Example | Contents |
@@ -32,6 +34,9 @@ file for each temperature and format:
 | `jeff40-pointwise-v1-checks.json` | the results of the checks, for programs |
 | `jeff40-pointwise-v1.py` | the script that made the release |
 
+A groupwise release has one more file, `jeff40-groupwise-293K-v1.reac.gz`: the ENDF files of all nuclides in one file, for
+NIS. Unpack it with `gunzip`, and give it to NIS as the reaction data.
+
 The file names have no decimals: `293K` is 293.6 K.
 
 Use the ENDF files for calculations and with other nuclear data tools.
@@ -41,13 +46,23 @@ release never changes.
 
 ### ENDF files
 
-These are pointwise ENDF-6 files. The cross sections are in MF=3, as calculated by rustjoy. The header (MF=1, MT=451) has
-the header of the original file, the release, the rustjoy version, and the SHA-256 of the original file.
+The cross sections are in MF=3, as calculated by rustjoy. The header (MF=1, MT=451) has the header of the original file, the
+release, the rustjoy version, and the SHA-256 of the original file.
+
+The groupwise files also have:
+
+| Section | Contents |
+|---|---|
+| MF=3, MT=203 to 207 | production of p, d, t, He3 and α |
+| MF=3, MT=301 to 443 | heating (kerma), in eV barns |
+| MF=3, MT=444 to 447 | damage energy, in eV barns |
+| MF=10 | production of each isomer, and of each product of (n,anything), MT=5 |
+| MF=33, 40 | covariances of the original file, not in groups |
 
 Every file is checked with [endf-parserpy](https://github.com/IAEA-NDS/endf-parserpy), the ENDF-6 parser of the IAEA, with its
 strict settings. The build also compares every line of data with the output of rustjoy, and stops if a value is different.
 
-The files have no heating, no probability tables and no thermal scattering data. For angular distributions and other data, use
+The pointwise files have no heating. None of the files have probability tables or thermal scattering data. For angular distributions and other data, use
 the original evaluation.
 
 ### Checks
@@ -57,12 +72,15 @@ The report has the results of these [checks](CHECKS.md) for every nuclide. Some 
 - No cross section is negative, and the total is the sum of its parts.
 - Reactions start at the threshold that follows from their Q value.
 - The cross sections stay within the limits of quantum mechanics.
-- The Doppler broadening agrees with a separate calculation.
+- Pointwise: the Doppler broadening agrees with a separate calculation.
+- Groupwise: the isomers of a reaction together are not more than the reaction.
 
 A failed check does not stop a release. The values come from the original library, and we do not change them. Look at the
 report before you use a nuclide with a failed check.
 
 ### JSON files
+
+Pointwise:
 
 ```
 jeff40-pointwise-293K-v1-json/
@@ -84,6 +102,22 @@ sigma = data["v"]   # barns
 Interpolate linearly between points. The cross section is zero outside the energy range of the file. Points that are not
 needed within 0.1 % are removed.
 
+Groupwise, one file per nuclide:
+
+```python
+import json
+
+groups = json.load(open("jeff40-groupwise-293K-v1-json/library.json"))["groups"]  # the 1103 bounds, eV
+data = json.load(open("jeff40-groupwise-293K-v1-json/270590.json"))
+capture = next(x for x in data["reactions"] if x["mt"] == 102)
+energy = groups[capture["first"]]  # the lower bound of the first group in "v"
+sigma = capture["v"]               # barns, one value for each group
+```
+
+`first` is the number of the first group, from 0. The groups that are not in `v` are zero. `products` has the production of
+isomers and residual nuclei in the same form, with `za` (1000 × Z + A) and `state`. The state is the number of the level (0 is the
+ground state), but for MT=5 it is the number of the isomer.
+
 ## Process a library yourself
 
 You need [uv](https://docs.astral.sh/uv/) and [Rust](https://rustup.rs). Clone this repository, then run the script of the
@@ -94,11 +128,13 @@ uv run libraries/pointwise/jeff40.py
 ```
 
 This downloads the original ENDF files, processes them, and writes the result to `build/pointwise/jeff40/release/`. It takes
-about 10 minutes on 4 cores.
+about 10 minutes on 4 cores. For the groupwise data, use the script in `libraries/groupwise/`.
 
 If you already have the original archive, put it in `build/downloads/` under the name given in the script.
 
-The processing is the same for every library:
+The processing is the same for every library.
+
+Pointwise:
 
 1. Reconstruct the cross sections from the resonance parameters (NJOY RECONR).
 2. Broaden them to 293.6, 600 and 900 K (NJOY BROADR). The 0 K data skips this step.
@@ -108,6 +144,16 @@ The processing is the same for every library:
 
 NJOY loses the start of (n,n') for a few isomers, for example Ag118m of ENDF/B-VIII.1. In these files, MT=4 is the sum of its
 levels (MT=51 to 91), and the header says so.
+
+Groupwise, with the same steps as [NIS](https://github.com/nuclidahq/nis), which come from the processing of UKAEA for
+FISPACT-II:
+
+1. Reconstruct the cross sections, and broaden them to 293.6 K (PREPRO LINEAR, RECENT, SIGMA1).
+2. Calculate the production of isomers (PREPRO SIXPAK, ACTIVATE), and of the products of MT=5 from their yields.
+3. Calculate the heating, the damage and the gas production (NJOY HEATR, GASPR).
+4. Average everything in 1102 groups, with the weight 1/E (PREPRO GROUPIE).
+5. If the total or (n,n') of the original file is not the sum of its parts within 0.5 %, use the sum. The header says so.
+6. Write the files, and check them in the same way.
 
 The script stops if any nuclide fails or is missing.
 
@@ -129,7 +175,7 @@ Everything that has an effect on the data is fixed:
 Each download has a `library.json` with this information, and a copy of the script. The code of a release is at the Git tag
 with the same name.
 
-To compare your files with a release, use `SHA256SUMS-tar`. It has the checksums of the `.tar` files, because the compression
+To compare your files with a release, use `SHA256SUMS-tar`. It has the checksums of the files without gzip, because the compression
 can differ between systems:
 
 ```bash
@@ -140,13 +186,13 @@ gunzip -c jeff40-pointwise-293K-v1-endf.tar.gz | sha256sum
 
 | Folder | Contents |
 |---|---|
-| `libraries/pointwise/` | one script per library: source, recipe and version |
+| `libraries/pointwise/`, `libraries/groupwise/` | one script per library: source, recipe and version |
 | `pipeline/` | the code shared by all libraries |
 | `tests/` | run with `uv run --group report pytest` |
 
 The [release workflow](.github/workflows/release.yml) can test a release: it does everything except publish, and keeps the
-files for 3 days. It does this for JEFF-4.0 at each push to `main`. For the other libraries, start it by hand on the Actions
-page.
+files for 3 days. It does this for the pointwise data of JEFF-4.0 at each push to `main`. For the others, start it by hand on
+the Actions page.
 
 To publish new data, increase `version` in the script, test the release, and push a tag with the name of the release:
 

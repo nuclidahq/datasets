@@ -50,6 +50,17 @@ NONELASTIC = {4, 5, 11, 16, 17, 18, *range(22, 27), *range(28, 38), 41, 42, 44, 
 # with its products
 REACTIONS = (NONELASTIC | {TOTAL_MT, ELASTIC_MT, NONELASTIC_MT, 19, 20, 21, 38} | LEVELS) - {5}
 
+# the particles that leave the nucleus. h is He3
+PRODUCTS = {
+    11: "2nd", 16: "2n", 17: "3n", 22: "nα", 23: "n3α", 24: "2nα", 25: "3nα", 28: "np", 29: "n2α", 30: "2n2α", 32: "nd", 33: "nt",
+    34: "nh", 35: "nd2α", 36: "nt2α", 37: "4n", 41: "2np", 42: "3np", 44: "n2p", 45: "npα", 102: "γ", 103: "p", 104: "d",
+    105: "t", 106: "h", 107: "α", 108: "2α", 109: "3α", 111: "2p", 112: "pα", 113: "t2α", 114: "d2α", 115: "pd", 116: "pt",
+    117: "dα", 152: "5n", 153: "6n", 154: "2nt", 155: "tα", 156: "4np", 157: "3nd", 158: "ndα", 159: "2npα", 160: "7n",
+    161: "8n", 162: "5np", 163: "6np", 164: "7np", 165: "4nα", 166: "5nα", 167: "6nα", 168: "7nα", 169: "4nd", 170: "5nd",
+    171: "6nd", 172: "3nt", 173: "4nt", 174: "5nt", 175: "6nt", 176: "2nh", 177: "3nh", 178: "4nh", 179: "3n2p",
+    180: "3n2α", 181: "3npα", 182: "dt", 183: "npd", 184: "npt", 185: "ndt", 186: "nph", 187: "ndh", 188: "nth",
+    189: "ntα", 190: "2n2p", 191: "ph", 192: "dh", 193: "hα", 194: "4n2p", 195: "4n2α", 196: "4npα", 197: "3p",
+    198: "n3p", 199: "3n2pα", 200: "5n2p"}
 ENERGY_DIGITS, DIGITS = 7, 4
 # the file of a target has all the points of a reaction if they are not more than SMALL, else an overview: at most 4 points
 # in each interval, with less digits (enough for a pixel)
@@ -387,6 +398,7 @@ class Target:
     points: int
     endf: dict[str, bytes]
     json: dict[str, bytes]
+    tape: bytes = b""  # the part of a tape with all the nuclides (only groupwise)
 
 
 def nuclide(za: int, isomer: int) -> str:

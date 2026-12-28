@@ -1,8 +1,9 @@
 """
 Make the release files of a library: download, process, check, pack.
 
-The names have a convention: <library>-pointwise-<temperature>-v<version>-<format>.tar.gz, in the release
-<library>-pointwise-v<version>.
+The names have a convention: <library>-<kind>-<temperature>-v<version>-<format>.tar.gz, in the release
+<library>-<kind>-v<version>. The kind is pointwise or groupwise. A groupwise release also has <...>.reac.gz: all its ENDF
+files in one, for NIS.
 """
 
 import hashlib
@@ -22,12 +23,12 @@ from pathlib import Path
 import rustjoy
 from rustjoy.pipeline import Pipeline
 
-from . import pointwise
+from . import groupwise, pointwise
 from .download import Source, download, files, sha256
 
 BUILD = Path("build")
 FORMATS = "endf", "json"
-KIND = "pointwise"
+KINDS = {"pointwise": pointwise, "groupwise": groupwise}
 LOCK = Path(__file__).parents[1] / "uv.lock"
 
 
@@ -42,39 +43,54 @@ class Library:
     temperatures: list[float]  # K
     recipe: Pipeline
     targets: int  # the number of targets that the library must have
+    kind: str = "pointwise"  # or groupwise
 
     @property
     def release(self) -> str:
         """the tag of the GitHub release"""
-        return f"{self.id}-{KIND}-v{self.version}"
+        return f"{self.id}-{self.kind}-v{self.version}"
 
     def name(self, form: str, temperature: float) -> str:
-        """the name of an archive, and of the folder in it. The temperature has no decimals: 293K for 293.6 K"""
-        return f"{self.id}-{KIND}-{int(temperature)}K-v{self.version}-{form}"
+        """the name of an archive, and of the folder in it"""
+        return f"{self.base(temperature)}-{form}"
+
+    def base(self, temperature: float) -> str:
+        """The temperature has no decimals: 293K for 293.6 K"""
+        return f"{self.id}-{self.kind}-{int(temperature)}K-v{self.version}"
 
 
-class Archive:
-    """A tar.gz file. The same data gives the same bytes: no times, no users, and the order of the source. Many processes can
-    each compress a part of it: the parts are one after the other in one gzip stream, so each program can read it"""
+class Gzip:
+    """A gzip file. The same data gives the same bytes: no time, no system. Many processes can each compress a part of it: the
+    parts are one after the other in one stream, so each program can read it"""
 
-    def __init__(self, folder: Path, name: str):
-        self.path = folder / f"{name}.tar.gz"
+    def __init__(self, path: Path):
+        self.path = path
         self.file = self.path.open("wb")
-        self.file.write(b"\x1f\x8b\x08" + bytes(6) + b"\xff")  # gzip, with no time and no system
-        self.sha256 = hashlib.sha256()  # of the tar file
+        self.file.write(b"\x1f\x8b\x08" + bytes(6) + b"\xff")  # with no time and no system
+        self.sha256 = hashlib.sha256()  # of the contents
         self.crc = self.size = 0
 
     def add(self, part: bytes):
         self.file.write(part)
-        tar = zlib.decompressobj(-zlib.MAX_WBITS).decompress(part)
-        self.sha256.update(tar)
-        self.crc = zlib.crc32(tar, self.crc)
-        self.size += len(tar)
+        data = zlib.decompressobj(-zlib.MAX_WBITS).decompress(part)
+        self.sha256.update(data)
+        self.crc = zlib.crc32(data, self.crc)
+        self.size += len(data)
+
+    def close(self):
+        self.file.write(compress(b"", zlib.Z_FINISH) + struct.pack("<II", self.crc, self.size % 2 ** 32))
+        self.file.close()
+
+
+class Archive(Gzip):
+    """A tar.gz file, with no times and no users, and in the order of the source"""
+
+    def __init__(self, folder: Path, name: str):
+        super().__init__(folder / f"{name}.tar.gz")
 
     def close(self):
         self.add(compress(bytes(2 * tarfile.BLOCKSIZE)))  # the end of a tar file
-        self.file.write(compress(b"", zlib.Z_FINISH) + struct.pack("<II", self.crc, self.size % 2 ** 32))
-        self.file.close()
+        super().close()
 
     @staticmethod
     def part(folder: str, files: dict[str, bytes]) -> bytes:
@@ -87,6 +103,30 @@ class Archive:
         return compress(tar)
 
 
+class Tape:
+    """The ENDF files of all the nuclides in one, in the order of Z, A and isomer. The parts wait in a file until all are there"""
+
+    def __init__(self, work: Path, path: Path, title: str):
+        self.wait, self.path, self.title = (work / f"{path.stem}.part").open("w+b"), path, title
+        self.places = {}  # {ZAI: the place and the size of its part}
+
+    def add(self, zai: int, part: bytes):
+        self.places[zai] = self.wait.tell(), len(part)
+        self.wait.write(part)
+
+    def close(self) -> Gzip:
+        out = Gzip(self.path)
+        out.add(compress(groupwise.tape_start(self.title)))
+        for _, (place, size) in sorted(self.places.items()):
+            self.wait.seek(place)
+            out.add(self.wait.read(size))
+        out.add(compress(groupwise.TAPE_END))
+        out.close()
+        self.wait.close()
+        Path(self.wait.name).unlink()
+        return out
+
+
 def compress(data: bytes, end: int = zlib.Z_FULL_FLUSH) -> bytes:
     """a part of a deflate stream. With Z_FULL_FLUSH, another part can follow it"""
     stream = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
@@ -94,12 +134,12 @@ def compress(data: bytes, end: int = zlib.Z_FULL_FLUSH) -> bytes:
 
 
 def process(library: Library, data: bytes) -> dict:
-    """{temperature: (ZAI, number of points, {format: part of its archive})} of one file of the library"""
-    targets = pointwise.process(data, library.recipe, library.release)
+    """{temperature: (ZAI, number of points, {format: part of its archive}, part of the tape)} of one file of the library"""
+    targets = KINDS[library.kind].process(data, library.recipe, library.release)
     if targets and targets.keys() != set(library.temperatures):
         raise ValueError(f"the temperatures are {sorted(targets)} K, not {library.temperatures} K")
-    return {t: (x.zai, x.points, {form: Archive.part(library.name(form, t), getattr(x, form)) for form in FORMATS})
-            for t, x in targets.items()}
+    return {t: (x.zai, x.points, {form: Archive.part(library.name(form, t), getattr(x, form)) for form in FORMATS},
+                compress(x.tape) if x.tape else None) for t, x in targets.items()}
 
 
 def in_order(library: Library, archive: Path):
@@ -132,14 +172,16 @@ def tools() -> dict:
 def notice(library: Library, temperature: float) -> str:
     """the origin and the licence of the data, for the release file"""
     broadened = f"broadened to {temperature:g} K, " if temperature else ""
-    return f"""{library.label}: pointwise neutron cross sections at {temperature:g} K
+    written = {"pointwise": "written as pointwise ENDF-6 files and as JSON files (with fewer points)",
+               "groupwise": f"averaged in {groupwise.GROUPS} groups. Heating, damage and gas production were added"}[library.kind]
+    return f"""{library.label}: {library.kind} neutron cross sections at {temperature:g} K
 
 Made from: {library.source.url}
 Cite: {library.citation}
 Licence of the original data: {library.licence}
 
 Changes: the cross sections were reconstructed from the resonance parameters, {broadened}and
-written as pointwise ENDF-6 files and as JSON files (with fewer points). This is not an official file of the publisher, and
+{written}. This is not an official file of the publisher, and
 the publisher does not endorse it.
 
 https://github.com/nuclidahq/datasets, release {library.release}. The MIT licence of that repository is for its code, not for
@@ -154,7 +196,8 @@ def description(library: Library, script: Path, temperature: float, points: dict
         "points": sum(points.values()), "targets": sorted(points),
         "source": {"url": library.source.url, "sha256": library.source.sha256},
         "licence": library.licence, "citation": library.citation,
-        "script": script.name, "recipe": repr(library.recipe), **tools()})}
+        "script": script.name, "recipe": repr(library.recipe), **tools(),
+        **({"groups": groupwise.BOUNDS} if library.kind == "groupwise" else {})})}  # the bounds, eV
 
 
 def write_sums(path: Path, sums: dict[str, str]):
@@ -162,27 +205,31 @@ def write_sums(path: Path, sums: dict[str, str]):
 
 
 def build(library: Library, script: str):
-    """make build/pointwise/<id>/release/: one archive for each format and temperature, the script of the library, and the
+    """make build/<kind>/<id>/release/: one archive for each format and temperature, the script of the library, and the
     checksums"""
     script = Path(script)
     tools()
     source = download(library.source, BUILD / "downloads")
-    work = BUILD / KIND / library.id
+    work = BUILD / library.kind / library.id
     if work.exists():
         shutil.rmtree(work)
     release = work / "release"
     release.mkdir(parents=True)
 
     archives = {(form, t): Archive(release, library.name(form, t)) for form in FORMATS for t in library.temperatures}
+    tapes = {t: Tape(work, release / f"{library.base(t)}.reac.gz", f"{library.label}, {groupwise.GROUPS} groups, {library.release}")
+             for t in library.temperatures} if library.kind == "groupwise" else {}
     points, failed = {t: {} for t in library.temperatures}, []
     for done, (file, task) in enumerate(in_order(library, source), 1):
         try:
-            for t, (zai, n, parts) in task.result().items():
+            for t, (zai, n, parts, tape) in task.result().items():
                 if zai in points[t]:
                     raise ValueError(f"a second evaluation of {zai}")
                 points[t][zai] = n
                 for form, part in parts.items():
                     archives[form, t].add(part)
+                if tapes:
+                    tapes[t].add(zai, tape)
         except Exception as error:
             failed.append(f"{file}: {error}")
         if done % 50 == 0:
@@ -190,6 +237,7 @@ def build(library: Library, script: str):
     for (form, t), archive in archives.items():
         archive.add(Archive.part(library.name(form, t), description(library, script, t, points[t])))
         archive.close()
+    contents = [*archives.values(), *(tape.close() for tape in tapes.values())]
 
     # the checksums are the sign of a complete build
     if failed:
@@ -199,7 +247,7 @@ def build(library: Library, script: str):
             raise SystemExit(f"{len(found)} targets, but {library.label} has {library.targets}")
         print(f"{library.release}, {t:g} K: {len(found)} targets, {sum(found.values())} points")
     (release / f"{library.release}.py").write_bytes(script.read_bytes())
-    # gzip can give other bytes on another system, but the tar files are the same
-    write_sums(release / "SHA256SUMS-tar", {x.path.stem: x.sha256.hexdigest() for x in archives.values()})
+    # gzip can give other bytes on another system, but the files in it are the same
+    write_sums(release / "SHA256SUMS-tar", {x.path.stem: x.sha256.hexdigest() for x in contents})
     write_sums(release / "SHA256SUMS", {path.name: sha256(path) for path in release.iterdir()})
     (work / "tag").write_text(library.release)

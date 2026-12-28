@@ -1,21 +1,27 @@
 # Makes the release of one library when its tag is pushed, for example jeff40-pointwise-v1. It runs the script of the library
 # on Linux, macOS and Windows, the same as on your computer, and stops if they do not give the same data.
 #
-# Each push to main is a test with JEFF-4.0, and a manual start is a test with any library. A test does the same, but it does
+# Each push to main is a test with the pointwise data of JEFF-4.0, and a manual start is a test with any library. A test does the same, but it does
 # not publish. The files are in the artifact "release" of the run.
 name: release
 
 on:
   push:
     branches: [main]
-    tags: ["*-pointwise-v*"]
+    tags: ["*-pointwise-v*", "*-groupwise-v*"]
   workflow_dispatch:
     inputs:
       library:
         description: "Test the release of this library, without publishing"
         type: choice
         required: true
-        options: [endfbviii1, jeff40, tendl2025]
+        options:
+          - pointwise/endfbviii1
+          - pointwise/jeff40
+          - pointwise/tendl2025
+          - groupwise/endfbviii1
+          - groupwise/jeff40
+          - groupwise/tendl2025
 
 permissions:
   contents: read
@@ -26,7 +32,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 env:
-  TEST: ${{ inputs.library || (github.ref_type == 'branch' && 'jeff40' || '') }}  # the library of a test, empty for a release
+  TEST: ${{ inputs.library || (github.ref_type == 'branch' && 'pointwise/jeff40' || '') }}  # the library of a test, empty for a release
 
 jobs:
   # downloads the original files once, for all the systems. They stay in the cache of GitHub for the next runs. The build
@@ -44,7 +50,8 @@ jobs:
       - name: Find the library
         id: library
         run: |
-          library="pointwise/${TEST:-${GITHUB_REF_NAME%-pointwise-v*}}"
+          name="${GITHUB_REF_NAME%-v*}"  # jeff40-pointwise
+          library="${TEST:-${name##*-}/${name%-*}}"
           sha256=$(grep -oP '^ +sha256="\K[0-9a-f]{64}(?=",$)' "libraries/$library.py")
           echo "library=$library" >> "$GITHUB_OUTPUT"
           echo "key=source-$sha256" >> "$GITHUB_OUTPUT"

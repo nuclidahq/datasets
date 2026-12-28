@@ -4,6 +4,9 @@ at all the temperatures.
 
     uv run --group report python -m pipeline.report build/pointwise/jeff40/release
 
+This is the same for a groupwise release, which has other checks (group_checks.py), and also plots of its gas production,
+heating, damage and isomers.
+
 matplotlib draws the plots from the JSON files of the release, and LaTeX (pdflatex) makes the document. The result is
 <release>-report.pdf in the folder of the release. <release>-checks.json has the results of the checks: "passed", "-" if the
 check is not for the nuclide, or a list of the problems. Their checksums are added to SHA256SUMS.
@@ -24,9 +27,11 @@ import matplotlib
 import numpy as np
 
 from .build import write_sums
-from .checks import CHECKS, check_release
+from .checks import CHECKS, POINTWISE, check_release
 from .download import sha256
-from .pointwise import LEVELS, SYMBOLS, dump, nuclide, overview, value_at
+from .group_checks import GROUPWISE
+from .groupwise import GROUPS
+from .pointwise import LEVELS, PRODUCTS, REACTIONS, SYMBOLS, dump, nuclide, overview, value_at
 
 matplotlib.use("pdf")
 from matplotlib import pyplot as plt  # noqa: E402
@@ -36,6 +41,9 @@ from matplotlib.ticker import LogLocator, NullFormatter  # noqa: E402
 PAGE = 7.1, 9.3  # inches
 ROWS, COLUMNS = 3, 2
 CURVES = 8  # in one plot
+ANYTHING_MT = 5
+# groupwise: the gas production, the heating (kerma), the heating of some reactions, and the damage
+PRODUCTION, KERMA, KERMA_PARTS, DAMAGE = set(range(203, 208)), {301, 302, 303, 442, 443}, {304, 318, 401, 403, 407}, set(range(444, 448))
 INTERVALS = 350  # of the energy: enough for the width of one plot in print
 LOW = 1e3  # eV. A reaction that starts below it is on a logarithmic energy axis
 DECADES = {"log": 12, "linear": 7}  # of the cross section in a plot, for each type of energy axis
@@ -49,18 +57,12 @@ COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a
 FIXED = {1: INK, 2: COLORS[0], 3: COLORS[6], 18: COLORS[7], 102: COLORS[5]}
 FREE = [color for color in COLORS if color not in FIXED.values()] + ["#8c6239", "#7a8b99", "#00a3c4", "#b5179e"]
 
-PRODUCTS = {
-    11: "2nd", 16: "2n", 17: "3n", 22: "nα", 23: "n3α", 24: "2nα", 25: "3nα", 28: "np", 29: "n2α", 30: "2n2α", 32: "nd", 33: "nt",
-    34: "nh", 35: "nd2α", 36: "nt2α", 37: "4n", 41: "2np", 42: "3np", 44: "n2p", 45: "npα", 102: "γ", 103: "p", 104: "d",
-    105: "t", 106: "h", 107: "α", 108: "2α", 109: "3α", 111: "2p", 112: "pα", 113: "t2α", 114: "d2α", 115: "pd", 116: "pt",
-    117: "dα", 152: "5n", 153: "6n", 154: "2nt", 155: "tα", 156: "4np", 157: "3nd", 158: "ndα", 159: "2npα", 160: "7n",
-    161: "8n", 162: "5np", 163: "6np", 164: "7np", 165: "4nα", 166: "5nα", 167: "6nα", 168: "7nα", 169: "4nd", 170: "5nd",
-    171: "6nd", 172: "3nt", 173: "4nt", 174: "5nt", 175: "6nt", 176: "2nh", 177: "3nh", 178: "4nh", 179: "3n2p",
-    180: "3n2α", 181: "3npα", 182: "dt", 183: "npd", 184: "npt", 185: "ndt", 186: "nph", 187: "ndh", 188: "nth",
-    189: "ntα", 190: "2n2p", 191: "ph", 192: "dh", 193: "hα", 194: "4n2p", 195: "4n2α", 196: "4npα", 197: "3p",
-    198: "n3p", 199: "3n2pα", 200: "5n2p"}
+SUITES = {"pointwise": POINTWISE, "groupwise": GROUPWISE}
 NAMES = {1: "total", 2: "elastic", 3: "nonelastic", 4: "(n,n')", 18: "fission", 19: "(n,f)", 20: "(n,nf)", 21: "(n,2nf)",
-         38: "(n,3nf)", **{mt: f"(n,{x})" for mt, x in PRODUCTS.items()}}
+         38: "(n,3nf)", 5: "(n,anything)", 203: "p", 204: "d", 205: "t", 206: "h", 207: "α",
+         301: "total", 302: "elastic", 303: "nonelastic", 304: "(n,n')", 318: "fission", 401: "(n,γ) to (n,α), MT=102 to 120",
+         403: "(n,p)", 407: "(n,α)", 442: "photons", 443: "kinematic limit", 444: "total", 445: "elastic", 446: "(n,n')",
+         447: "MT=102 to 120", **{mt: f"(n,{x})" for mt, x in PRODUCTS.items()}}
 
 
 # ---------- read the release ----------
@@ -72,6 +74,7 @@ class Plot:
     curves: dict  # {MT: (energies, values)}
     top: float = 0  # the highest and the lowest value, the same for the plots of all the temperatures
     bottom: float = 0
+    unit: str = "Cross section (b)"
 
 
 def targets(path: Path):
@@ -97,6 +100,32 @@ def description(path: Path) -> dict:
     """library.json of an archive"""
     with tarfile.open(path, "r|gz") as archive:
         return next(json.load(archive.extractfile(x)) for x in archive if x.name.endswith("/library.json"))
+
+
+def kind_of(info: dict) -> str:
+    """pointwise or groupwise, from the name of the release"""
+    return info["release"].split("-")[-2]
+
+
+def steps(first: int, values: list, bounds: list[float]):
+    """(energies, values) of the line of a histogram"""
+    return np.repeat(bounds[first:first + len(values) + 1], 2)[1:-1], np.repeat(np.array(values, float), 2)
+
+
+def group_targets(path: Path, bounds: list[float]):
+    """(ZAI, {MT: (energies, values)}) of each target in a groupwise archive, one by one. The production of an isomer has its
+    name in place of MT. Not the products of MT=5: there are too many"""
+    with tarfile.open(path, "r|gz") as archive:
+        for member in archive:
+            zai = Path(member.name).stem
+            if not zai.isdigit():
+                continue
+            found = json.load(archive.extractfile(member))
+            curves = {x["mt"]: steps(x["first"], x["v"], bounds) for x in found["reactions"]}
+            for x in found["products"]:
+                if x["mt"] != ANYTHING_MT:
+                    curves[f"{NAMES.get(x['mt'], x['mt'])} {nuclide(x['za'], 0)}, level {x['state']}"] = steps(x["first"], x["v"], bounds)
+            yield int(zai), curves
 
 
 # ---------- the plots of one nuclide ----------
@@ -141,6 +170,28 @@ def plots(data: dict) -> list[Plot]:
     return found
 
 
+def group_plots(data: dict) -> list[Plot]:
+    """the plots of a groupwise release: {temperature: {MT or name: (energies, values)}} with one temperature"""
+    ((t, curves),) = data.items()
+    found = plots({t: {mt: x for mt, x in curves.items() if mt in REACTIONS | {ANYTHING_MT}}})
+    for title, unit, wanted in (
+            ("Gas production", "Cross section (b)", lambda mt: mt in PRODUCTION),
+            ("Heating (kerma)", "Heating (eV b)", lambda mt: mt in KERMA),
+            ("Heating (kerma) of some reactions", "Heating (eV b)", lambda mt: mt in KERMA_PARTS),
+            ("Damage", "Damage energy (eV b)", lambda mt: mt in DAMAGE),
+            ("Production of isomers", "Cross section (b)", lambda mt: isinstance(mt, str))):
+        # a negative heating has no place on a logarithmic axis
+        names = [mt for mt in curves if wanted(mt) and (curves[mt][1] > 0).any()]
+        for some in batched(names, 6 if title == "Production of isomers" else CURVES):  # these have long names
+            part = {mt: curves[mt] for mt in some}
+            values = [v[v > 0] for _, v in part.values()]
+            axis = "log" if min(e[0] for e, _ in part.values()) < LOW else "linear"
+            top = max(v.max() for v in values)
+            bottom = max(min(v.min() for v in values), top / 10.0 ** DECADES[axis])
+            found.append(Plot(f"{title}, {t:g} K", axis, part, top, bottom, unit))
+    return found
+
+
 def reduce(e, v):
     """only the points that one can see"""
     if len(e) <= 2 * INTERVALS:
@@ -149,19 +200,19 @@ def reduce(e, v):
     return e[keep], v[keep]
 
 
-def draw(axes, plot: Plot):
+def draw(axes, plot: Plot, reduced=True):
     levels = LEVELS >= plot.curves.keys()
     log = plot.axis == "log"
     free = iter(FREE)
     for k, (mt, (e, v)) in enumerate(plot.curves.items()):
-        e, v = reduce(e, v)
+        e, v = reduce(e, v) if reduced else (e, v)
         style = dict(linewidth=0.45 if log else 0.8, linestyle="-")
         if levels:
             shade = 0.25 + 0.75 * (90 - mt) / 39
             style |= dict(color=(COLORS[1] if mt == 91 else plt.cm.Blues(shade)), linewidth=0.5 if mt < 91 else 0.9)
         else:
             style |= dict(color=FIXED.get(mt) or next(free), linestyle="--" if mt == 3 else "-",
-                          label=NAMES.get(mt, f"MT={mt}"))
+                          label=NAMES.get(mt, mt if isinstance(mt, str) else f"MT={mt}"))
         axes.plot(e if log else e / 1e6, np.where(v > 0, v, np.nan), **style)
     if levels:
         count = len(plot.curves.keys() - {91})
@@ -176,13 +227,13 @@ def draw(axes, plot: Plot):
         axes.set_xscale("log")
         axes.xaxis.set_major_locator(LogLocator(numticks=8))
     axes.set_xlabel("Energy (eV)" if log else "Energy (MeV)")
-    axes.set_ylabel("Cross section (b)")
+    axes.set_ylabel(plot.unit)
     axes.set_title(plot.title, loc="left")
     axes.grid(color=GRID, linewidth=0.4)
     axes.xaxis.set_minor_formatter(NullFormatter())
     axes.yaxis.set_minor_formatter(NullFormatter())
     axes.set_axisbelow(True)
-    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=4, frameon=False, handlelength=1.6, columnspacing=1.2,
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=2 if any(isinstance(mt, str) for mt in plot.curves) else 4, frameon=False, handlelength=1.6, columnspacing=1.2,
                 borderaxespad=0)
 
 
@@ -195,17 +246,17 @@ STYLE = {
     "pdf.fonttype": 42, "path.simplify": True, "path.simplify_threshold": 0.2}
 
 
-def draw_batch(path: Path, batch: list) -> list[tuple[int, int]]:
+def draw_batch(path: Path, batch: list, kind: str = "pointwise") -> list[tuple[int, int]]:
     """the plots of some nuclides, as the pages of one PDF file: (ZAI, number of pages) of each nuclide"""
     pages = []
     with plt.rc_context(STYLE), PdfPages(path, metadata={"CreationDate": None}) as file:
         for zai, data in batch:
-            sheets = list(batched(plots(data), ROWS * COLUMNS))
+            sheets = list(batched(group_plots(data) if kind == "groupwise" else plots(data), ROWS * COLUMNS))
             for sheet in sheets:
                 figure, axes = plt.subplots(ROWS, COLUMNS, figsize=PAGE)
                 figure.subplots_adjust(left=0.075, right=0.985, top=0.975, bottom=0.075, wspace=0.2, hspace=0.5)
                 for ax, plot in zip(axes.flat, sheet):
-                    draw(ax, plot)
+                    draw(ax, plot, reduced=kind == "pointwise")
                 for ax in axes.flat[len(sheet):]:
                     ax.remove()
                 file.savefig(figure)
@@ -227,10 +278,10 @@ def link(name: str) -> str:
     return rf"\hyperlink{{{name}}}{{{name}}}"
 
 
-def summary(checks: dict[str, dict]) -> str:
+def summary(checks: dict[str, dict], suite=CHECKS) -> str:
     """what the checks are, with the number of nuclides that passed and failed, and the nuclides that failed"""
     rows, failed = [], []
-    for group, members in groupby(CHECKS, lambda check: check.group):
+    for group, members in groupby(suite, lambda check: check.group):
         rows.append(rf"\multicolumn{{5}}{{@{{}}l}}{{\rule{{0pt}}{{12pt}}\bfseries {group}}} \\*")
         for check in members:
             results = [found[check.id] for found in checks.values()]
@@ -252,10 +303,10 @@ to look at the data, and not a proof of an error.\par\vspace{{2mm}}
 {{\small\raggedright {chr(10).join(failed)}\par}}"""
 
 
-def table_of_checks(found: dict) -> str:
+def table_of_checks(found: dict, suite=CHECKS) -> str:
     """the results of the checks of one nuclide"""
     rows = []
-    for group, members in groupby(CHECKS, lambda check: check.group):
+    for group, members in groupby(suite, lambda check: check.group):
         rows.append(rf"\multicolumn{{3}}{{@{{}}l}}{{\rule{{0pt}}{{12pt}}\bfseries {group}}} \\")
         for check in members:
             problems = found[check.id]
@@ -271,6 +322,7 @@ def document(info: dict, temperatures: list[float], files: list[tuple[str, list[
     """the LaTeX document: a title page, the summary of the checks, an index of the nuclides, and for each nuclide its checks
     and plots"""
     kelvin = ", ".join(f"{t:g}" for t in temperatures)
+    suite = SUITES[kind_of(info)].checks
     pages = []  # (ZAI, file, first page, number of pages)
     for file, found in files:
         starts = accumulate((count for _, count in found), initial=1)
@@ -295,8 +347,14 @@ def document(info: dict, temperatures: list[float], files: list[tuple[str, list[
             element = zai // 10000
             marks = rf"\pdfbookmark[0]{{{SYMBOLS[element]}}}{{Z{element}}}"
         marks += rf"\hypertarget{{{name}}}{{}}\pdfbookmark[1]{{{name}}}{{N{zai}}}"
-        body.append(rf"\nuclide{{{name}}}{{{marks}}}" + "\n" + table_of_checks(checks[name]))
+        body.append(rf"\nuclide{{{name}}}{{{marks}}}" + "\n" + table_of_checks(checks[name], suite))
         body += [rf"\sheet{{{file}}}{{{page}}}" for page in range(start, start + count)]
+    title, about = {
+        "pointwise": ("Pointwise neutron cross sections", r"""Temperatures have one plot together if the difference is less than 1\,\% of the
+highest value. A plot has a reduced set of points, and very small values are not shown: for calculations, use the ENDF files."""),
+        "groupwise": (f"Neutron cross sections in {GROUPS} groups", r"""There are also plots of the heating (kerma), the damage, the gas
+production and the isomers. The products of (n,anything), MT=5, have no plot. Very small values are not shown: for calculations, use
+the ENDF files. The number of a level is 0 for the ground state.""")}[kind_of(info)]
     checks = {nuclide(zai // 10, zai % 10): checks[nuclide(zai // 10, zai % 10)] for zai in zais}  # in the order of the pages
     return rf"""\documentclass[10pt,a4paper]{{article}}
 \usepackage[T1]{{fontenc}}
@@ -316,15 +374,14 @@ def document(info: dict, temperatures: list[float], files: list[tuple[str, list[
 \thispagestyle{{empty}}
 \vspace*{{30mm}}
 {{\LARGE\bfseries {tex(info['label'])}\par}}\vspace{{3mm}}
-{{\Large Pointwise neutron cross sections\par}}\vspace{{12mm}}
+{{\Large {title}\par}}\vspace{{12mm}}
 \begin{{tabular}}{{@{{}}p{{38mm}}p{{130mm}}@{{}}}}
 {table}
 \end{{tabular}}\par\vspace{{8mm}}
-Each nuclide has the results of the checks of its files, and plots of all its reactions. Temperatures have one plot together if the difference is less than 1\,\% of the
-highest value. A plot has a reduced set of points, and very small values are not shown: for calculations, use the ENDF files.
+Each nuclide has the results of the checks of its files, and plots of all its reactions. {about}
 In the names of the reactions, h is a \textsuperscript{{3}}He nucleus.\par\vspace{{4mm}}
 This is not an official document of the publisher of the library.
-{summary(checks)}
+{summary(checks, suite)}
 \clearpage\fancyhead[L]{{\large\bfseries Nuclides}}
 \pdfbookmark[0]{{Nuclides}}{{index}}
 \begin{{multicols}}{{2}}\small\raggedright
@@ -345,9 +402,11 @@ def make(release: Path) -> Path:
     with ProcessPoolExecutor() as pool:
         infos = list(pool.map(description, archives))
     temperatures = [info["temperature"] for info in infos]
-    checks = check_release(dict(zip(temperatures, files_of("endf"), strict=True)))
+    kind = kind_of(infos[0])
+    suite = SUITES[kind]
+    checks = check_release(dict(zip(temperatures, files_of("endf"), strict=True)), suite)
     (release / f"{infos[0]['release']}-checks.json").write_bytes(dump({
-        "release": infos[0]["release"], "checks": {x.id: {"group": x.group, "name": x.name, "text": x.text} for x in CHECKS},
+        "release": infos[0]["release"], "checks": {x.id: {"group": x.group, "name": x.name, "text": x.text} for x in suite.checks},
         "nuclides": {name: {id: "-" if x is None else x or "passed" for id, x in found.items()}
                      for name, found in sorted(checks.items())}}))
     output = release.resolve() / f"{infos[0]['release']}-report.pdf"
@@ -356,13 +415,14 @@ def make(release: Path) -> Path:
         tasks = []
 
         def nuclides():
-            for group in zip(*(targets(path) for path in archives), strict=True):
+            for group in zip(*(group_targets(path, info["groups"]) if kind == "groupwise" else targets(path)
+                               for path, info in zip(archives, infos)), strict=True):
                 if len({zai for zai, _ in group}) != 1:
                     raise SystemExit("the archives do not have the same nuclides in the same order")
                 yield group[0][0], {t: curves for t, (_, curves) in zip(temperatures, group)}
 
         for number, batch in enumerate(batched(nuclides(), BATCH)):
-            tasks.append((f"plots{number}.pdf", pool.submit(draw_batch, folder / f"plots{number}.pdf", list(batch))))
+            tasks.append((f"plots{number}.pdf", pool.submit(draw_batch, folder / f"plots{number}.pdf", list(batch), kind)))
             while sum(not task.done() for _, task in tasks) > os.cpu_count():
                 next(task for _, task in tasks if not task.done()).result()
         files = [(name, task.result()) for name, task in tasks]

@@ -1,0 +1,296 @@
+"""
+The groupwise cross sections of one target, for the inventory code NIS and for plots: from its ENDF-6 file to its groupwise
+ENDF-6 file and its JSON file.
+
+The groups are the 1102 groups of UKAEA (ukaea1102.txt), and the recipe is the one of NIS (https://github.com/nuclidahq/nis),
+which has the steps of UKAEA for FISPACT-II. The value of a group is the average of the cross section, with the weight 1/E.
+
+The ENDF file has the cross sections (MF=3), also the gas production (MT=203 to 207), and the heating and damage (MT=301 to
+447, in eV barns). MF=10 has the production of each isomer, and of each product of MT=5. MF=33 and 40 are the covariances of
+the original file, not in groups. The total and (n,n') are the sums of their parts if the original file has other values
+(complete_sums): NJOY always does this, but PREPRO does not. The JSON file has the same cross sections, with 4 digits:
+
+    <zai>.json    {"reactions": [{"mt", "first", "v"}], "products": [{"mt", "za", "state", "first", "v"}]}
+
+"v" has the values (barns) of the groups from the number "first" (the lowest energy is group 0). All the other groups are zero.
+The bounds of the groups are in library.json. A product is the nucleus 1000 Z + A. Its state is LFS of ENDF-6: the number of the
+level (0 is the ground state), and for MT=5 the number of the isomer.
+"""
+
+import hashlib
+from itertools import groupby
+from pathlib import Path
+
+import numpy as np
+import rustjoy
+from rustjoy.operations import (
+    ALL,
+    Activate,
+    Broaden,
+    Dictin,
+    Fixup,
+    GasProduction,
+    Groupie,
+    Heating,
+    Keep,
+    Linear,
+    Merger,
+    Operation,
+    Recent,
+    Reconstruct,
+    Select,
+    Sigma1,
+    Sixpak,
+    Unresolved,
+)
+
+from . import mt5
+from .pointwise import (
+    BALANCE_MIN,
+    ELASTIC_MT,
+    INELASTIC_MT,
+    LEVELS,
+    N2N_LEVELS,
+    N2N_MT,
+    NONELASTIC,
+    TOTAL_MT,
+    Target,
+    check_endf,
+    digits,
+    dump,
+    is_endf,
+    nuclide,
+    number,
+    original_header,
+    rows,
+)
+
+BOUNDS = [float(x) for x in Path(__file__).with_name("ukaea1102.txt").read_text().split()]  # eV
+GROUPS = len(BOUNDS) - 1
+DIGITS = 4
+HISTOGRAM = 1  # the interpolation law: a constant value in each group
+SUM_LIMIT = 0.005  # the largest difference of the total or (n,n') from the sum of its parts
+
+
+# ---------- the recipe ----------
+
+def add_products(data: rustjoy.Pointwise) -> rustjoy.Pointwise:
+    return rustjoy.Pointwise.from_bytes(mt5.add_products(data.to_bytes().decode("ascii")).encode("ascii"))
+
+
+def recipe(temperature: float):
+    """the recipe of NIS. PREPRO makes the cross sections, and NJOY the heating, the damage and the gas production"""
+    smallest = 1e-10  # b
+    # (eV, tolerance): 0.01 % up to 1 eV, and 0.1 % from 2 eV
+    tolerances = [(0.0, 1e-4), (1.0, 1e-4), (2.0, 1e-3), (2e8, 1e-3)]
+    tape = dict(label="", tape_number=0)
+    everything = (0, 1, 1, 0, 99, 999)  # from (MAT, MF, MT) to (MAT, MF, MT). MAT=0 is each material
+
+    prepro = (
+        Linear(tolerance=1e-4, minimum_cross_section=smallest)
+        | Recent(tolerance_table=tolerances, minimum_cross_section=smallest, ranges=ALL)
+        | Sigma1(temperature=temperature, tolerance_table=tolerances, minimum_cross_section=smallest)
+        # the production of isomers: SIXPAK gets it from MF=6, and ACTIVATE makes MF=10
+        | (Keep() & Sixpak(tolerance=1e-2, minimum_cross_section=smallest))
+        | Merger([everything, everything], **tape)
+        | Activate()
+        | Operation(add_products, name="mt5"))
+    njoy = (
+        Reconstruct(tolerance=0.001)
+        | Broaden(temperatures=[temperature], tolerance=0.001)
+        | Unresolved(temperatures=[temperature], sigma_zeros=[1e10])
+        # MT=301 to 304, 318, 401, 403 and 407, then MT=442 to 447
+        | Heating(kerma=["elastic", "nonelastic", "inelastic", "fission", "disappearance", "proton", "alpha"],
+                  local_photons=True, listing="checks")
+        | Heating(kerma=["photon", "kinematic", "damage", "elastic-damage", "inelastic-damage", "disappearance-damage"],
+                  local_photons=True, listing="checks")
+        | GasProduction()
+        | Select([(1, 1, 1, 9999, 99, 220), (1, 1, 222, 9999, 99, 999)], **tape))
+    return (
+        (prepro & njoy)
+        # all of PREPRO, and MT=203 to 447 of NJOY
+        | Merger([everything, (0, 3, 203, 0, 3, 447)], **tape)
+        # not MT=3, the nonelastic cross section
+        | Select([(1, 1, 1, 9999, 2, 999), (1, 3, 1, 9999, 3, 2), (1, 3, 4, 9999, 3, 999), (1, 4, 1, 9999, 99, 999)], **tape)
+        # MF=1, 2, 3, 8, 10, 33 and 40
+        | Select([(0, 1, 1, 0, 3, 999), *((0, mf, 1, 0, mf, 999) for mf in (8, 10, 33, 40))], **tape)
+        | Fixup(reconstruct_mode=1, delete_out_of_order=False, delete_duplicates=False, create_missing=False)
+        | Dictin()
+        # the weight -1 is 1/E
+        | Groupie(group_bounds=BOUNDS, band_method=0, weight_spectrum=-1, extend_low=True, library_id="UKAEA 1102 groups",
+                  ranges=[(1, 1, 1, 9999, 99, 999)]))
+
+
+# ---------- the ENDF file ----------
+
+def sections(tape: str) -> list[tuple[str, list[str]]]:
+    """[(MAT, MF and MT, 9 characters; the texts of its lines, 66 characters)] of the sections of an ENDF file"""
+    return [(place, [f"{line[:66]:66s}" for line in group])
+            for place, group in groupby(tape.splitlines()[1:], lambda line: line[66:75]) if int(place[6:])]
+
+
+def endf_file(found: list[tuple[str, list[str]]], original: bytes, notes: list[str]) -> bytes:
+    """an ENDF-6 file with these sections. GROUPIE has some differences from ENDF-6:
+      - its description (MF=1, MT=451): written again here, with the text lines of the original file and notes
+      - MF=2, MT=152, which is only for NJOY: left out
+      - the last 4 numbers in the first line of each cross section (MF=3): they must be 0
+      - no line numbers"""
+    (place, head), *data = found
+    data = [(section, texts) for section, texts in data if section[4:] != " 2152"]
+    mat, empty = place[:4], f"{'':66s}"
+    text = original_header(original) + notes
+    size = 4 + len(text) + 1 + len(data)
+    head = [*head[:3], f"{head[3][:11]} 0.000000+0{head[3][22:44]}{len(text):11d}{1 + len(data):11d}", *text,
+            *(f"{'':22s}{int(section[4:6]):11d}{int(section[6:]):11d}{n:11d}{0:11d}"
+              for section, n in [(place, size), *((section, len(texts)) for section, texts in data)])]
+    out = [f"{notes[0]:66s}   1 0  0    0\n".encode("ascii")]
+    for mf, group in groupby([(place, head), *data], lambda x: x[0][4:6]):
+        for section, texts in group:
+            if mf == " 3":
+                texts = [f"{texts[0][:22]}{0:11d}{0:11d}{0:11d}{0:11d}", *texts[1:]]
+            out += [rows(texts, section), f"{empty}{mat}{mf}  099999\n".encode()]
+        out.append(f"{empty}{mat} 0  0    0\n".encode())
+    return b"".join(out) + f"{empty}   0 0  0    0\n{empty}  -1 0  0    0\n".encode()
+
+
+def tape_of(file: bytes) -> bytes:
+    """the file without its first and last line, for a tape with many nuclides"""
+    return file[file.index(b"\n") + 1:file.rindex(b"\n", 0, -1) + 1]
+
+
+def tape_start(title: str) -> bytes:
+    return f"{title:66s}   1 0  0    0\n".encode("ascii")
+
+
+TAPE_END = f"{'':66s}  -1 0  0    0\n".encode()
+
+
+# ---------- the values ----------
+
+PLACE = {bound: k for k, bound in enumerate(BOUNDS)}
+
+
+def table(texts: list[str]) -> tuple[int, np.ndarray]:
+    """(the first group, the values) of a table, which starts with the line of its Q values. An error if it is not a histogram
+    in our groups"""
+    ranges, count = int(texts[0][44:55]), int(texts[0][55:66])
+    if ranges != 1 or [int(texts[1][:11]), int(texts[1][11:22])] != [count, HISTOGRAM]:
+        raise ValueError("a table that is not a histogram")
+    fields = [mt5.number(line[k:k + 11]) for line in texts[2:2 + (count + 2) // 3] for k in range(0, 66, 11)][:2 * count]
+    first = PLACE.get(fields[0])
+    if first is None or fields[::2] != BOUNDS[first:first + count]:
+        raise ValueError(f"a table from {fields[0]:g} eV that does not have the bounds of the groups")
+    return first, np.array(fields[1:-1:2])  # the value at the last bound has no group
+
+
+def tables(texts: list[str]):
+    """the tables of a section of MF=10, one by one"""
+    k = 1
+    for _ in range(int(texts[0][44:55])):
+        size = 2 + (int(texts[k][55:66]) + 2) // 3
+        yield texts[k:k + size]
+        k += size
+
+
+def histogram(values: np.ndarray) -> list[str]:
+    """the table of the values of all the groups, from the first to the last that is not zero"""
+    used = np.flatnonzero(values)
+    first, end = int(used[0]), int(used[-1]) + 1
+    if first == 0:
+        end = GROUPS  # as GROUPIE: a reaction with no threshold has all the groups
+    points = zip(BOUNDS[first:end + 1], [*values[first:end].tolist(), 0.0])
+    data = "".join(number(x) for point in points for x in point)
+    return [f"{end - first + 1:11d}{HISTOGRAM:11d}", *(data[k:k + 66] for k in range(0, len(data), 66))]
+
+
+def complete_sums(found: list[tuple[str, list[str]]]) -> tuple[list[tuple[str, list[str]]], list[int]]:
+    """(the sections, the changed MT): the total and (n,n') are the sums of their parts, if the values of the original file are
+    not. In Hf178 of JEFF-4.0, the total is only a third of the elastic cross section at 3 keV"""
+    xs = {}
+    for place, texts in found:
+        if place[4:6] == " 3":
+            first, v = table(texts[1:])
+            xs[int(place[6:])] = np.concatenate([np.zeros(first), v, np.zeros(GROUPS - first - len(v))])
+    new = {}
+    for mt, parts in ((INELASTIC_MT, LEVELS), (TOTAL_MT, {ELASTIC_MT} | NONELASTIC)):
+        if N2N_MT not in xs:  # only its levels are in the file
+            parts = parts | (N2N_LEVELS if mt == TOTAL_MT else set())
+        parts = sorted(parts & xs.keys())
+        if mt not in xs or not parts:
+            continue
+        wanted = sum(xs[part] for part in parts)
+        error = np.abs(xs[mt] - wanted)
+        if ((error > BALANCE_MIN) & (error > SUM_LIMIT * wanted)).any():
+            new[mt] = xs[mt] = wanted
+    result = []
+    for place, texts in found:
+        if place[4:6] == " 3" and int(place[6:]) in new:
+            data = histogram(new[int(place[6:])])
+            texts = [texts[0], f"{texts[1][:55]}{int(data[0][:11]):11d}", f"{data[0]:66s}", *(f"{line:66s}" for line in data[1:])]
+        result.append((place, texts))
+    return result, sorted(new)
+
+
+def cross_sections(found: list[tuple[str, list[str]]]) -> dict[str, list[dict]]:
+    """the contents of the JSON file: all the reactions and products that are not zero"""
+    reactions, products = [], []
+    for place, texts in found:
+        mf, mt = int(place[4:6]), int(place[6:])
+        if mf == 3:
+            reactions.append(({"mt": mt}, *table(texts[1:])))
+        elif mf == 10:
+            products += [({"mt": mt, "za": int(x[0][22:33]), "state": int(x[0][33:44])}, *table(x)) for x in tables(texts)]
+    if [name["mt"] for name, _, v in reactions if name["mt"] == 1 and len(v) == GROUPS] != [1]:
+        raise ValueError(f"the total cross section does not have {GROUPS} groups")
+
+    def not_zero(items):
+        for name, first, v in items:
+            used = np.flatnonzero(v)
+            if len(used):
+                yield {**name, "first": int(first + used[0]), "v": digits(v[used[0]:used[-1] + 1], DIGITS)}
+
+    return {"reactions": list(not_zero(reactions)), "products": list(not_zero(products))}
+
+
+def check_data(file: bytes, found: list[tuple[str, list[str]]], changed: list[int] = ()):
+    """an error if the ENDF file does not have each line of rustjoy. The differences that endf_file and complete_sums make are
+    permitted"""
+    without = {" 1451", " 2152", *(f" 3{mt:3d}" for mt in changed)}
+
+    def data(all_sections):
+        return [(place, [texts[0][:22 if place[4:6] == " 3" else 66], *texts[1:]]) for place, texts in all_sections
+                if place[4:] not in without]
+
+    if data(sections(file.decode("ascii"))) != data(found):
+        raise ValueError("not the data of rustjoy")
+
+
+# ---------- all the files of a target ----------
+
+def process(data: bytes, steps, release: str) -> dict[float, Target]:
+    """{temperature in K: the files of the target} of an ENDF file; empty if it is not a neutron evaluation"""
+    if not is_endf(data):
+        return {}
+    evaluation = rustjoy.Evaluation.from_bytes(data)
+    if evaluation.kind != "neutron":
+        return {}
+    za = round(evaluation.za)
+    zai = za * 10 + evaluation.isomer
+    try:
+        result = steps.run(evaluation, threads=1)
+    except rustjoy.FlowError as error:  # it has a tape, which cannot go to another process
+        raise ValueError(f"{type(error).__name__}: {error}") from None
+    found = sections(result.to_bytes().decode("ascii"))
+    temperature = mt5.number(found[0][1][3][:11])
+    complete, changed = complete_sums(found)
+    values = cross_sections(complete)
+    endf = endf_file(complete, data, [
+        f"Cross sections in the UKAEA {GROUPS} groups at {temperature:g} K", f"Release {release} of github.com/nuclidahq/datasets",
+        f"Made with rustjoy {rustjoy.__version__} (PREPRO, NJOY2016), GROUPIE, weight 1/E",
+        "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest(),
+        *(f"MT={mt} is the sum of its parts: the original has other values" for mt in changed)])
+    check_endf(endf)
+    check_data(endf, found, changed)
+    count = sum(len(x["v"]) for items in values.values() for x in items)
+    return {temperature: Target(zai, count, {f"{nuclide(za, evaluation.isomer)}.endf": endf}, {f"{zai}.json": dump(values)},
+                                tape_of(endf))}

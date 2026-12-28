@@ -11,8 +11,9 @@ def field(v):
     return f"{mantissa}{int(exponent):+d}".rjust(11)
 
 
-def endf(za, isomer=0, sublibrary=10, n2n=(16,)):
-    """an ENDF-6 file: capture and elastic scattering from one resonance, MT=51 and 103, and (n,2n) in the reactions n2n"""
+def endf(za, isomer=0, sublibrary=10, n2n=(16,), neutrons=False):
+    """an ENDF-6 file: capture and elastic scattering from one resonance, MT=51 and 103, and (n,2n) in the reactions n2n.
+    neutrons: also the angles (MF=4) and energies (MF=5) of the neutrons that go out, which the heating needs"""
     lines = [f"{'a test file':66s}   1 0  0"]
 
     def section(mf, mt, records):
@@ -37,7 +38,13 @@ def endf(za, isomer=0, sublibrary=10, n2n=(16,)):
         **{mt: table(-1.0e7, [(1.02e7, 0.0), (1.4e7, 0.5), (1.5e7, 0.4), (1.5e7, 0.0), (end, 0.0)]) for mt in n2n},
     }
     tables = dict(sorted(tables.items()))
-    sections = [(1, 451, 0), (2, 151, 6), *[(3, mt, len(t)) for mt, t in tables.items()]]
+    head = [za * 1.0, AWR, 0]
+    # the same in all directions, and an evaporation spectrum of 0.5 MeV
+    angles = {mt: [[*head, 0, 0, 0], [0.0, AWR, 1, 2, 0, 0]] for mt in tables if mt not in (1, 102, 103)}
+    spectra = {mt: [[*head, 0, 1, 0], [1.02e7, 0.0, 0, 9, 1, 2], [2, 2], [1.02e7, 1.0, end, 1.0],
+                    [0.0, 0.0, 0, 0, 1, 2], [2, 2], [1.02e7, 5e5, end, 5e5]] for mt in n2n}
+    files = {3: tables, **({4: angles, 5: spectra} if neutrons else {})}
+    sections = [(1, 451, 0), (2, 151, 6), *[(mf, mt, len(t)) for mf, found in files.items() for mt, t in found.items()]]
     section(1, 451, [
         [za * 1.0, AWR, 1, 0, 0, 0], [0.0, 0.0, isomer, isomer, 0, 6], [1.0, end, 8, 0, sublibrary, 8],
         [0.0, 0.0, 0, 0, 5, len(sections)], *["a test"] * 5,
@@ -47,7 +54,9 @@ def endf(za, isomer=0, sublibrary=10, n2n=(16,)):
         [za * 1.0, AWR, 0, 0, 1, 0], [za * 1.0, 1.0, 0, 0, 1, 0], [1e-5, 1e3, 1, 1, 0, 0], [0.0, 0.5, 0, 0, 1, 0],
         [AWR, 0.0, 0, 0, 6, 1], [RESONANCE, 0.5, WIDTH_N + WIDTH_G, WIDTH_N, WIDTH_G, 0.0]])
     lines.append(f"{'':66s}{MAT:4d} 0  0")
-    for mt, records in tables.items():
-        section(3, mt, records)
-    lines += [f"{'':66s}{MAT:4d} 0  0", f"{'':66s}   0 0  0", f"{'':66s}  -1 0  0"]
+    for mf, found in files.items():
+        for mt, records in found.items():
+            section(mf, mt, records)
+        lines.append(f"{'':66s}{MAT:4d} 0  0")
+    lines += [f"{'':66s}   0 0  0", f"{'':66s}  -1 0  0"]
     return "\n".join(lines) + "\n"
