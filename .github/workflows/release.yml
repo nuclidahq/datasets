@@ -25,8 +25,55 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.library }}
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
+env:
+  TEST: ${{ inputs.library || (github.ref_type == 'branch' && 'jeff40' || '') }}  # the library of a test, empty for a release
+
 jobs:
+  # downloads the original files once, for all the systems. They stay in the cache of GitHub for the next runs. The build
+  # checks their SHA-256, also when they come from the cache
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      library: ${{ steps.library.outputs.library }}
+      key: ${{ steps.library.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the library
+        id: library
+        run: |
+          library="pointwise/${TEST:-${GITHUB_REF_NAME%-pointwise-v*}}"
+          sha256=$(grep -oP '^ +sha256="\K[0-9a-f]{64}(?=",$)' "libraries/$library.py")
+          echo "library=$library" >> "$GITHUB_OUTPUT"
+          echo "key=source-$sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: cache
+        with:
+          path: build/downloads
+          key: ${{ steps.library.outputs.key }}
+          enableCrossOsArchive: true  # Windows can use it too
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          LIBRARY: ${{ steps.library.outputs.library }}
+        run: |
+          uv run --locked python -c '
+          import runpy, sys
+          from pipeline.build import BUILD, download
+          download(runpy.run_path(sys.argv[1])["LIBRARY"].source, BUILD / "downloads")' "libraries/$LIBRARY.py"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: build/downloads
+          key: ${{ steps.library.outputs.key }}
+          enableCrossOsArchive: true
+
   build:
+    needs: source
     strategy:
       fail-fast: false  # show the errors of all the systems
       matrix:
@@ -36,22 +83,26 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      LIBRARY: ${{ needs.source.outputs.library }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-      - name: Find the library
-        env:
-          TEST: ${{ inputs.library || (github.ref_type == 'branch' && 'jeff40' || '') }}  # empty for a release
+      - name: Check the tag
+        if: env.TEST == ''
         run: |
-          library="pointwise/${TEST:-${GITHUB_REF_NAME%-pointwise-v*}}"
-          release=$(uv run --locked python -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["LIBRARY"].release)' "libraries/$library.py" | tr -d '\r')
-          if [ -z "$TEST" ] && [ "$release" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::the tag is $GITHUB_REF_NAME, but libraries/$library.py makes $release"
+          release=$(uv run --locked python -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["LIBRARY"].release)' "libraries/$LIBRARY.py" | tr -d '\r')
+          if [ "$release" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but libraries/$LIBRARY.py makes $release"
             exit 1
           fi
-          echo "LIBRARY=$library" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: build/downloads
+          key: ${{ needs.source.outputs.key }}
+          enableCrossOsArchive: true
       - run: uv run --locked "libraries/$LIBRARY.py"
       - run: cat "build/$LIBRARY/release/SHA256SUMS-tar"
       # the checks and the report, only once: the data is the same on all the systems
