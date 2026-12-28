@@ -173,7 +173,7 @@ def test_the_data_of_the_endf_file_is_the_data_of_rustjoy():
     original = endf(25055).encode()
     lines = tool.temperatures(recipe.run(rustjoy.Evaluation.from_bytes(original))[1].to_bytes())[293.6]
     file = tool.endf_file(lines, original, ["a note"])
-    tool.check_data(file, lines, False)
+    tool.check_data(file, lines, [])
 
     written = np.frombuffer(file, np.uint8).reshape(-1, tool.WIDTH)
     place = np.flatnonzero((written[:, 70:75] == np.frombuffer(b" 3102", np.uint8)).all(axis=1))
@@ -182,13 +182,13 @@ def test_the_data_of_the_endf_file_is_the_data_of_rustjoy():
     wrong[place[9], 33:44] = np.frombuffer(b" 0.000000+0", np.uint8)
     tool.check_endf(wrong.tobytes())
     with pytest.raises(ValueError, match="not the data of rustjoy"):
-        tool.check_data(wrong.tobytes(), lines, False)
+        tool.check_data(wrong.tobytes(), lines, [])
     # a line that is not there
     with pytest.raises(ValueError, match="lines of data"):
-        tool.check_data(np.delete(written, place[9], axis=0).tobytes(), lines, False)
+        tool.check_data(np.delete(written, place[9], axis=0).tobytes(), lines, [])
     # (n,n') is not the sum of its levels
     wrong = written.copy()
     place = np.flatnonzero((written[:, 70:75] == np.frombuffer(b" 3  4", np.uint8)).all(axis=1))
     wrong[place[4], 11:22] = np.frombuffer(b" 0.000000+0", np.uint8)
     with pytest.raises(ValueError, match="sum of its levels"):
-        tool.check_data(wrong.tobytes(), lines, True)
+        tool.check_data(wrong.tobytes(), lines, [4])

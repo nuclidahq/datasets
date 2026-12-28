@@ -42,7 +42,7 @@ The file names have no decimals: `293K` is 293.6 K.
 Use the ENDF files for calculations and with other nuclear data tools.
 
 The version is the version of our data, not of the library. It goes up by one when anything in the files changes. A published
-release never changes.
+release never changes: the [list of changes](CHANGES.md) has the differences between versions.
 
 ### ENDF files
 
@@ -138,12 +138,18 @@ Pointwise:
 
 1. Reconstruct the cross sections from the resonance parameters (NJOY RECONR).
 2. Broaden them to 293.6, 600 and 900 K (NJOY BROADR). The 0 K data skips this step.
-3. Check that elastic + nonelastic equals the total within 1 %.
+3. Check that elastic + nonelastic equals the total within 1 %, and that every reaction has the values of the original file
+   over the resonances, also within 1 %.
 4. Write the ENDF files, and the JSON files with fewer points.
 5. Check that every ENDF file is valid ENDF-6, and has the same values as the output of rustjoy.
 
-NJOY loses the start of (n,n') for a few isomers, for example Ag118m of ENDF/B-VIII.1. In these files, MT=4 is the sum of its
-levels (MT=51 to 91), and the header says so.
+NJOY loses some data for a few nuclides. It is corrected here, and the header of the file says so:
+
+- The start of (n,n') for some isomers, for example Ag118m of ENDF/B-VIII.1. MT=4 is the sum of its levels (MT=51 to 91).
+- All points over the energy where a table of the original stops too early, for example Nd142 of JEFF-4.0. The table gets the
+  value 0 up to the highest energy. This is also done for the groupwise data.
+- Fission at high energies, if the original has more than the sum of first, second, third and fourth-chance fission, for
+  example Ra223 of JEFF-4.0. MT=18 and the total have the fission of the original.
 
 Groupwise, with the same steps as [NIS](https://github.com/nuclidahq/nis), which come from the processing of UKAEA for
 FISPACT-II:

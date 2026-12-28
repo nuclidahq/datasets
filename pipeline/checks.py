@@ -19,7 +19,18 @@ from pathlib import Path
 
 import numpy as np
 
-from .pointwise import BALANCE_MIN, LEVELS, N2N_LEVELS, NONELASTIC, WIDTH, check_endf, nuclide, numbers, sections, value_at
+from .pointwise import (
+    BALANCE_MIN,
+    LEVELS,
+    NONELASTIC,
+    SUMS,
+    WIDTH,
+    check_endf,
+    nuclide,
+    numbers,
+    sections,
+    value_at,
+)
 
 BOLTZMANN = 8.617333e-5  # eV/K
 NEUTRON = 1.00866492  # mass in u
@@ -28,9 +39,6 @@ CM2 = 1e24  # barns
 LIGHTEST = 1e-5  # eV: the lowest energy of a file
 FAST = 14e6  # eV
 
-# the sums, and their parts (the levels)
-SUMS = {4: LEVELS, 16: N2N_LEVELS, 18: {19, 20, 21, 38}, 103: set(range(600, 650)), 104: set(range(650, 700)),
-        105: set(range(700, 750)), 106: set(range(750, 800)), 107: set(range(800, 850))}
 # two reactions with the same product nucleus: the second has the light particle in two parts, and needs its binding energy
 BINDING = [(104, 28, 2.224566e6), (105, 32, 6.257233e6), (105, 41, 8.481798e6), (106, 44, 7.718043e6), (106, 115, 5.493478e6),
            (107, 116, 19.813864e6), (107, 34, 20.577620e6), (33, 42, 8.481798e6)]

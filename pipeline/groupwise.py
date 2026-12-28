@@ -339,7 +339,7 @@ def process(data: bytes, steps, release: str) -> dict[float, Target]:
         f"Made with rustjoy {rustjoy.__version__} (PREPRO, NJOY2016), GROUPIE, weight 1/E",
         "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest(),
         *(f"MT={mt} is the sum of its parts: the original has other values" for mt in changed),
-        *(f"MT={mt} ends too early in the original: it is 0 from there on" for mt in extended),
+        *(f"{place} ends too early in the original: it is 0 from there on" for place in extended),
         *(f"MF={int(x[4:6])}, MT={int(x[6:])} of the original: fields that must be 0 are 0 here" for x in emptied)]), complete)
     check_data(endf, found, changed, emptied)
     count = sum(len(x["v"]) for items in values.values() for x in items)

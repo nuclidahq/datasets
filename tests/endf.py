@@ -1,5 +1,7 @@
 """A small ENDF-6 file for the tests: one resonance, a threshold reaction and a level of (n,n')."""
 
+from pipeline.mt5 import number
+
 MAT, AWR = 2525, 54.4661
 RESONANCE, WIDTH_N, WIDTH_G = 100.0, 0.1, 0.1
 
@@ -59,4 +61,17 @@ def endf(za, isomer=0, sublibrary=10, n2n=(16,), neutrons=False):
             section(mf, mt, records)
         lines.append(f"{'':66s}{MAT:4d} 0  0")
     lines += [f"{'':66s}   0 0  0", f"{'':66s}  -1 0  0"]
+    return "\n".join(lines) + "\n"
+
+
+def short_table(file, value):
+    """the ENDF file with (n,p) only up to 15 MeV, where it has this value"""
+    lines = file.splitlines()
+    place = [k for k, line in enumerate(lines) if line[70:75] == " 3103"]
+    data = "".join(lines[k][:66] for k in place[3:])
+    points = [data[k:k + 22] for k in range(0, len(data), 22) if data[k:k + 11].strip() and number(data[k:k + 11]) < 1.5e7]
+    text, n, law = "".join(points) + f"{' 1.500000+7':11s}{value:11.6f}", len(points) + 1, lines[place[2]][11:22]
+    new = [lines[place[0]][:66], f"{lines[place[1]][:44]}{1:11d}{n:11d}", f"{n:11d}{law}",
+           *(text[k:k + 66] for k in range(0, len(text), 66))]
+    lines[place[0]:place[-1] + 1] = [f"{x:66s}{MAT} 3103{k:5d}" for k, x in enumerate(new, 1)]
     return "\n".join(lines) + "\n"
