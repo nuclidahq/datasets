@@ -152,7 +152,8 @@ FISPACT-II:
 2. Calculate the production of isomers (PREPRO SIXPAK, ACTIVATE), and of the products of MT=5 from their yields.
 3. Calculate the heating, the damage and the gas production (NJOY HEATR, GASPR).
 4. Average everything in 1102 groups, with the weight 1/E (PREPRO GROUPIE).
-5. If the total or (n,n') of the original file is not the sum of its parts within 0.5 %, use the sum. The header says so.
+5. If the total or (n,n') of the original file is not the sum of its parts within 0.5 %, use the sum. If (n,p) to (n,α) are less
+   than the sum of their levels, use that sum. The header says so.
 6. Write the files, and check them in the same way. Some originals have numbers in unused fields that must be 0 in ENDF-6: these
    are 0 here, and the header says where.
 

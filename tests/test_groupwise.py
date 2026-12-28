@@ -17,6 +17,7 @@ from pipeline import build, group_checks, groupwise, mt5
 from pipeline.checks import check_nuclide, check_release
 from pipeline.group_checks import GROUPWISE, HIGH, LOW, MIDDLE
 from pipeline.groupwise import BOUNDS, GROUPS
+from pipeline.original import extend_tables
 from pipeline.pointwise import sections as pointwise_sections
 from pipeline.pointwise import temperatures, value_at
 
@@ -212,6 +213,18 @@ def test_a_wrong_total_is_the_sum_of_its_parts():
     assert sums(good | {1: good[1] * 1.003})[1] == []
 
 
+def test_a_reaction_is_not_less_than_its_levels():
+    """as (n,p) of Cl35 and (n,α) of O16 in JEFF-4.0: the resonances are only in the levels"""
+    flat, fast = np.ones(GROUPS), np.where(LOW > 1e6, 0.5, 0)
+    good = {1: 5 * flat + 3 * fast, 2: 4 * flat, 103: flat + 3 * fast, 600: flat + fast, 601: fast}
+    # there can be more in the reaction than in its levels
+    assert sums(good)[1] == []
+    new, changed = sums(good | {1: 4 * flat + 3 * fast, 103: 3 * fast})
+    assert changed == [1, 103]
+    assert new[103] == pytest.approx(np.maximum(3 * fast, flat + 2 * fast))
+    assert new[1] == pytest.approx(new[2] + new[103])
+
+
 def test_the_build_finds_a_changed_value(built):
     data = (built[1] / f"{NAME}-endf/Mn55.endf").read_bytes()
     found = groupwise.sections(data.decode())
@@ -233,6 +246,46 @@ def test_the_build_finds_a_changed_value(built):
     sections[k][1][3] = f"{line[:11]}{7:11d}{line[22:]}"
     with pytest.raises(ValueError, match="not the data of rustjoy"):
         groupwise.check_data(data, sections, emptied=[sections[k][0]])
+
+
+# ---------- the corrections of the original ----------
+
+def short_table(value):
+    """an ENDF file with (n,p) that stops at 15 MeV with this value"""
+    lines = MN55.splitlines()
+    place = [k for k, line in enumerate(lines) if line[70:75] == " 3103"]
+    data = "".join(lines[k][:66] for k in place[3:])
+    points = [(e, v) for e, v in ((data[k:k + 11], data[k + 11:k + 22]) for k in range(0, len(data), 22))
+              if e.strip() and mt5.number(e) < 1.5e7]
+    points.append((mt5.endf_number(1.5e7), mt5.endf_number(value)))
+    text, n, law = "".join(e + v for e, v in points), len(points), lines[place[2]][11:22]
+    new = [lines[place[0]][:66], f"{lines[place[1]][:44]}{1:11d}{n:11d}", f"{n:11d}{law}",
+           *(text[k:k + 66] for k in range(0, len(text), 66))]
+    lines[place[0]:place[-1] + 1] = [f"{x:66s}{MAT} 3103{k:5d}" for k, x in enumerate(new, 1)]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("value, more", [(0.05, 2), (0, 1)])
+def test_a_table_that_stops_too_early(value, more):
+    file = short_table(value)
+    new, changed = extend_tables(file)
+    assert changed == [103]
+    old, found = ([line for line in text.splitlines() if line[70:75] == " 3103"] for text in (file, new))
+    (_, x, y, _, _), (_, e, v, ends, laws) = (
+        (reader := mt5.Reader(lines), reader.cont(), reader.table())[2] for lines in (old, found))
+    assert (e[:len(x)], v[:len(y)]) == (x, y)
+    assert (e[len(x):], v[len(y):]) == ([1.5e7, 2e7][-more:], [0, 0][-more:])
+    assert ends == [len(x), len(e)] and laws[1] == 2
+    # nothing else is different, and there is nothing more to do
+    assert [x for x in file.splitlines() if x[70:75] != " 3103"] == [x for x in new.splitlines() if x[70:75] != " 3103"]
+    assert extend_tables(new) == (new, []) and extend_tables(MN55) == (MN55, [])
+
+
+def test_a_corrected_file_goes_through_the_processing():
+    (target,) = groupwise.process(short_table(0.05).encode(), groupwise.recipe(293.6), RELEASE).values()
+    f = group_checks.read("Mn55", target.endf["Mn55.endf"])
+    assert f.xs[103][HIGH < 1.4e7].max() > 0 and not f.xs[103][LOW > 1.5e7].any()
+    assert b"MT=103 ends too early in the original: it is 0 from there on" in target.endf["Mn55.endf"]
 
 
 # ---------- the products of MT=5 ----------

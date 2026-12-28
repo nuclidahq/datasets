@@ -46,6 +46,7 @@ from rustjoy.operations import (
 )
 
 from . import mt5
+from .original import extend_tables
 from .pointwise import (
     BALANCE_MIN,
     ELASTIC_MT,
@@ -70,6 +71,8 @@ BOUNDS = [float(x) for x in Path(__file__).with_name("ukaea1102.txt").read_text(
 GROUPS = len(BOUNDS) - 1
 DIGITS = 4
 HISTOGRAM = 1  # the interpolation law: a constant value in each group
+# (n,p), (n,d), (n,t), (n,h) and (n,α), and their levels
+PARTICLE_LEVELS = {103 + k: set(range(600 + 50 * k, 650 + 50 * k)) for k in range(5)}
 SUM_LIMIT = 0.005  # the largest difference of the total or (n,n') from the sum of its parts
 
 
@@ -233,13 +236,23 @@ def histogram(values: np.ndarray) -> list[str]:
 
 def complete_sums(found: list[tuple[str, list[str]]]) -> tuple[list[tuple[str, list[str]]], list[int]]:
     """(the sections, the changed MT): the total and (n,n') are the sums of their parts, if the values of the original file are
-    not. In Hf178 of JEFF-4.0, the total is only a third of the elastic cross section at 3 keV"""
+    not. In Hf178 of JEFF-4.0, the total is only a third of the elastic cross section at 3 keV.
+
+    And (n,p) to (n,α) are not less than the sum of their levels. For some files, PREPRO calculates the resonances only for the
+    levels: (n,p) of Cl35 and (n,α) of O16 in JEFF-4.0 are then 0"""
     xs = {}
     for place, texts in found:
         if place[4:6] == " 3":
             first, v = table(texts[1:])
             xs[int(place[6:])] = np.concatenate([np.zeros(first), v, np.zeros(GROUPS - first - len(v))])
     new = {}
+    for mt, levels in PARTICLE_LEVELS.items():
+        parts = sorted(levels & xs.keys())
+        if mt in xs and parts:
+            wanted = sum(xs[part] for part in parts)
+            more = wanted - xs[mt]
+            if ((more > BALANCE_MIN) & (more > SUM_LIMIT * wanted)).any():
+                new[mt] = xs[mt] = np.maximum(xs[mt], wanted)
     for mt, parts in ((INELASTIC_MT, LEVELS), (TOTAL_MT, {ELASTIC_MT} | NONELASTIC)):
         if N2N_MT not in xs:  # only its levels are in the file
             parts = parts | (N2N_LEVELS if mt == TOTAL_MT else set())
@@ -307,7 +320,8 @@ def process(data: bytes, steps, release: str) -> dict[float, Target]:
     """{temperature in K: the files of the target} of an ENDF file; empty if it is not a neutron evaluation"""
     if not is_endf(data):
         return {}
-    evaluation = rustjoy.Evaluation.from_bytes(data)
+    text, extended = extend_tables(data.decode("latin-1"))
+    evaluation = rustjoy.Evaluation.from_bytes(text.encode("latin-1") if extended else data)
     if evaluation.kind != "neutron":
         return {}
     za = round(evaluation.za)
@@ -325,6 +339,7 @@ def process(data: bytes, steps, release: str) -> dict[float, Target]:
         f"Made with rustjoy {rustjoy.__version__} (PREPRO, NJOY2016), GROUPIE, weight 1/E",
         "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest(),
         *(f"MT={mt} is the sum of its parts: the original has other values" for mt in changed),
+        *(f"MT={mt} ends too early in the original: it is 0 from there on" for mt in extended),
         *(f"MF={int(x[4:6])}, MT={int(x[6:])} of the original: fields that must be 0 are 0 here" for x in emptied)]), complete)
     check_data(endf, found, changed, emptied)
     count = sum(len(x["v"]) for items in values.values() for x in items)
