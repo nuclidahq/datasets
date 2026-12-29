@@ -31,8 +31,7 @@ BUILD = Path("build")
 FORMATS = "endf", "json"
 KINDS = {"pointwise": pointwise.process, "groupwise": groupwise.process, "decay": decay.process, "nfy": yields.neutron,
          "sfy": yields.spontaneous}
-TITLES = {"decay": "radioactive decay data", "nfy": "fission yields, for fission by neutrons",
-          "sfy": "fission yields, for spontaneous fission"}
+TITLES = {"decay": "radioactive decay data", "nfy": "neutron-induced fission yields", "sfy": "spontaneous fission yields"}
 TAPES = {"groupwise": "reac", "decay": "dec", "nfy": "nfy", "sfy": "sfy"}  # the end of the name of the file for NIS
 LOCK = Path(__file__).parents[1] / "uv.lock"
 

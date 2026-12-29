@@ -331,10 +331,10 @@ def endf_file(lines, original: bytes, notes: list[str]) -> bytes:
             + f"{'':66s}  -1 0  0    0\n".encode())
 
 
-def check_endf(file: bytes):
-    """an error if this is not a correct ENDF-6 file. endf-parserpy (IAEA) reads each number of it, with its strict rules. It
+def check_endf(file: bytes) -> dict:
+    """the contents of the file, as {MF: {MT: ...}}. An error if this is not a correct ENDF-6 file. endf-parserpy (IAEA) reads each number of it, with its strict rules. It
     does not check the line numbers, and the list of the sections in MF=1, MT=451: this is done here"""
-    EndfParserFactory.create(
+    contents = EndfParserFactory.create(
         select="cpp", endf_format="endf6", ignore_number_mismatch=False, ignore_zero_mismatch=False,
         ignore_varspec_mismatch=False, accept_spaces=False, ignore_blank_lines=False, ignore_send_records=False,
         ignore_missing_tpid=False, accept_nan_inf=False, accept_d_exponent=False, accept_non_ascii=False,
@@ -354,6 +354,7 @@ def check_endf(file: bytes):
     listing = [tuple(int(line[k:k + 11]) for k in (22, 33, 44)) for line in lines[5 + texts:5 + texts + sections]]
     if listing != [(*section, n) for section, n in count.items()]:
         raise ValueError("the list of the sections in MF=1, MT=451 is not correct")
+    return contents
 
 
 # ---------- the JSON files ----------

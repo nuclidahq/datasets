@@ -9,8 +9,6 @@ The tape with all the nuclides is for NIS. Its reader (ENDFtk) does not know a d
 (NT=8, permitted by ENDF-6): there, a line has 12 numbers, and the 4 new ones are 0. NIS does not use them.
 """
 
-from endf_parserpy import EndfParserFactory
-
 from .groupwise import tape_of
 from .pointwise import Target, check_endf, dump, is_endf, nuclide
 
@@ -22,7 +20,7 @@ def for_nis(tape: bytes) -> bytes:
     for k, line in enumerate(lines):
         # the first line of a discrete line: its energy, 0, 0, NT and 0
         if line[70:75] == " 8457" and [line[a:a + 11].strip() for a in (22, 33, 44, 55)] == ["0", "0", "8", "0"]:
-            if lines[k + 2][22:66].strip():
+            if k + 2 >= len(lines) or lines[k + 2][22:66].strip():
                 raise ValueError(f"{line}: not a list of 8 numbers")
             lines[k] = f"{line[:44]}{12:11d}{line[55:]}"
             lines[k + 2] = lines[k + 2][:22] + 4 * " 0.000000+0" + lines[k + 2][66:]
@@ -35,8 +33,7 @@ def process(data: bytes, kind: str, values) -> dict[None, Target]:
     if not is_endf(data):
         return {}
     data = data.replace(b"\t", b" ")
-    check_endf(data)
-    found = EndfParserFactory.create().parse(data.decode("ascii").splitlines())
+    found = check_endf(data)
     head = found[1][451]
     if head["NSUB"] != SUBLIBRARIES[kind]:
         return {}

@@ -10,9 +10,11 @@ from endf import field
 from small import SCRIPT
 
 from pipeline import Library, Source, build, tape_checks
+from pipeline.build import TITLES
 from pipeline.checks import check_release
 from pipeline.decay import products
 from pipeline.download import sha256
+from pipeline.groupwise import tape_start
 from pipeline.tape import for_nis
 
 DECAY = {
@@ -153,6 +155,11 @@ def test_the_checks_of_energies():
     assert tape_checks.decay_energy(files) == ["RTYP=1: Q = -1000 keV"]
 
 
+def test_two_modes_with_the_same_daughter():
+    found = tape_checks.compare({"Co60": [280600, 280600, 270590], "Co59": []})
+    assert found == {"Co60": {"daughters": ["Ni60 is not in the library"]}, "Co59": {"daughters": None}}
+
+
 def test_a_tape_of_another_kind_gives_no_release(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="0 targets, but TEST-1 has 1"):
         make(tmp_path, "nfy", yields_tape(5, [0.0]), 1, monkeypatch)
@@ -176,6 +183,18 @@ def test_a_discrete_line_with_8_numbers():
     long = line(1e5, 0.0, 0, 0, 12, 0) + line(1.0, 0.0, 0.5, 0.0, 0.0, 0.0) + line(1.0, 2.0, 0.0, 0.0, 0.0, 0.0)
     assert for_nis(short.encode()).decode() == long
     assert for_nis(long.encode()).decode() == long
+    with pytest.raises(ValueError, match="not a list of 8 numbers"):
+        for_nis(short.splitlines()[0].encode())
+
+
+def test_the_title_of_a_tape():
+    """the line has 80 characters for each library and kind, also with a version of two digits"""
+    for label in ("JEFF-4.0", "ENDF/B-VIII.1", "TENDL-2025"):
+        for kind, title in TITLES.items():
+            line = tape_start(f"{label}, {title}, {label.lower().replace('/', '').replace('-', '').replace('.', '')}-{kind}-v10")
+            assert len(line) == 81 and line[66:75] == b"   1 0  0"
+    with pytest.raises(ValueError, match="66 characters, not 67"):
+        tape_start("x" * 67)
 
 
 @pytest.mark.skipif(not shutil.which("pdflatex"), reason="LaTeX is not installed")
@@ -189,3 +208,25 @@ def test_the_report(tmp_path, monkeypatch, kind):
     assert f"{sha256(output)}  {output.name}\n" in (release / "SHA256SUMS").read_text()
     results = json.loads((release / f"test1-{kind}-v1-checks.json").read_text())
     assert len(results["nuclides"]) == targets
+
+
+@pytest.mark.skipif(not shutil.which("pdflatex"), reason="LaTeX is not installed")
+def test_a_stable_nuclide_with_a_failed_check(tmp_path):
+    report, tape_report = pytest.importorskip("pipeline.report"), pytest.importorskip("pipeline.tape_report")
+    data = {280600: {"half_life": None, "energies": {"heavy": 3e3, "electromagnetic": 2e3, "light": 1e3}, "modes": []}}
+    table = tape_report.decay_table(data, {"Ni60": {"identity": ["the mass is wrong"]}})
+    assert r"& stable & \bad{the mass is wrong} & 1 & 2 & 3 \\" in table
+    info = {"release": "test1-decay-v1", "source": {"url": "x", "sha256": "0"}, "citation": "x", "licence": "x", "label": "x"}
+    report.latex(tmp_path, report.frame(info, "x", "x", 1, [], "", table), tmp_path / "out.pdf")
+    assert (tmp_path / "out.pdf").exists()
+
+
+def test_each_energy_is_in_the_plot(tmp_path, monkeypatch):
+    tape_report = pytest.importorskip("pipeline.tape_report")
+    figures = []
+    monkeypatch.setattr(tape_report.plt, "close", figures.append)
+    energies = [float(k) for k in range(1, 11)]
+    tape_report.draw_yields(tmp_path / "plots.pdf", {922350: {
+        "energies": energies, "products": [360920, 561410], "independent": [[1.0, 1.0]] * 10}})
+    lines = figures[0].axes[0].get_lines()
+    assert len({(line.get_color(), line.get_linestyle()) for line in lines}) == len(energies)
