@@ -1,5 +1,13 @@
 # Changes
 
+## jeff40-groupwise-v2, endfbviii1-groupwise-v2
+
+Adds data to the JSON files. The cross sections in the ENDF files are the same as in v1.
+
+- The nonelastic cross section (MT=3).
+- Reactions of light nuclides that the library has only as levels of (n,n'), for example (n,nd) of Li6 (MT=32).
+- `isomer` in each product: the number of the isomer.
+
 ## jeff40-pointwise-v2
 
 Corrects two errors of v1 at high energies. All other data is the same.

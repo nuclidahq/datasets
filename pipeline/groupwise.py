@@ -10,11 +10,12 @@ The ENDF file has the cross sections (MF=3), also the gas production (MT=203 to 
 the original file, not in groups. The total and (n,n') are the sums of their parts if the original file has other values
 (complete_sums): NJOY always does this, but PREPRO does not. The JSON file has the same cross sections, with 4 digits:
 
-    <zai>.json    {"reactions": [{"mt", "first", "v"}], "products": [{"mt", "za", "state", "first", "v"}]}
+    <zai>.json    {"reactions": [{"mt", "first", "v"}], "products": [{"mt", "za", "state", "isomer", "first", "v"}]}
 
 "v" has the values (barns) of the groups from the number "first" (the lowest energy is group 0). All the other groups are zero.
 The bounds of the groups are in library.json. A product is the nucleus 1000 Z + A. Its state is LFS of ENDF-6: the number of the
-level (0 is the ground state), and for MT=5 the number of the isomer.
+level (0 is the ground state), and for MT=5 the number of the isomer. The reactions also have the nonelastic cross section
+(MT=3), and the reactions that are only in the levels of (n,n').
 """
 
 import hashlib
@@ -55,6 +56,8 @@ from .pointwise import (
     N2N_LEVELS,
     N2N_MT,
     NONELASTIC,
+    NONELASTIC_MT,
+    PRODUCTS,
     TOTAL_MT,
     Target,
     check_endf,
@@ -69,6 +72,7 @@ from .pointwise import (
 
 BOUNDS = [float(x) for x in Path(__file__).with_name("ukaea1102.txt").read_text().split()]  # eV
 GROUPS = len(BOUNDS) - 1
+ANYTHING_MT = 5
 DIGITS = 4
 HISTOGRAM = 1  # the interpolation law: a constant value in each group
 # (n,p), (n,d), (n,t), (n,h) and (n,α), and their levels
@@ -234,6 +238,12 @@ def histogram(values: np.ndarray) -> list[str]:
     return [f"{end - first + 1:11d}{HISTOGRAM:11d}", *(data[k:k + 66] for k in range(0, len(data), 66))]
 
 
+def nonelastic_parts(mts) -> set[int]:
+    """the parts of the nonelastic cross section that are in a file with these reactions"""
+    # (n,2n) can have only its levels
+    return (NONELASTIC | (set() if N2N_MT in mts else N2N_LEVELS)) & set(mts)
+
+
 def complete_sums(found: list[tuple[str, list[str]]]) -> tuple[list[tuple[str, list[str]]], list[int]]:
     """(the sections, the changed MT): the total and (n,n') are the sums of their parts, if the values of the original file are
     not. In Hf178 of JEFF-4.0, the total is only a third of the elastic cross section at 3 keV.
@@ -253,9 +263,7 @@ def complete_sums(found: list[tuple[str, list[str]]]) -> tuple[list[tuple[str, l
             more = wanted - xs[mt]
             if ((more > BALANCE_MIN) & (more > SUM_LIMIT * wanted)).any():
                 new[mt] = xs[mt] = np.maximum(xs[mt], wanted)
-    for mt, parts in ((INELASTIC_MT, LEVELS), (TOTAL_MT, {ELASTIC_MT} | NONELASTIC)):
-        if N2N_MT not in xs:  # only its levels are in the file
-            parts = parts | (N2N_LEVELS if mt == TOTAL_MT else set())
+    for mt, parts in ((INELASTIC_MT, LEVELS), (TOTAL_MT, {ELASTIC_MT} | nonelastic_parts(xs))):
         parts = sorted(parts & xs.keys())
         if mt not in xs or not parts:
             continue
@@ -273,16 +281,32 @@ def complete_sums(found: list[tuple[str, list[str]]]) -> tuple[list[tuple[str, l
 
 
 def cross_sections(found: list[tuple[str, list[str]]]) -> dict[str, list[dict]]:
-    """the contents of the JSON file: all the reactions and products that are not zero"""
-    reactions, products = [], []
+    """the contents of the JSON file: all the reactions and products that are not zero. Two kinds of reactions are not in the ENDF
+    file as one section: (n,x) of a light nucleus that is only in the levels of (n,n') that break up (LR), for example (n,nd) of
+    Li6, and the nonelastic cross section"""
+    xs, breakup, products = {}, {}, []
     for place, texts in found:
         mf, mt = int(place[4:6]), int(place[6:])
         if mf == 3:
-            reactions.append(({"mt": mt}, *table(texts[1:])))
+            first, v = table(texts[1:])
+            if mt == TOTAL_MT and len(v) != GROUPS:
+                raise ValueError(f"the total cross section does not have {GROUPS} groups")
+            xs[mt] = np.concatenate([np.zeros(first), v, np.zeros(GROUPS - first - len(v))])
+            into = int(texts[1][33:44])
+            if mt in LEVELS and into in PRODUCTS:
+                breakup[into] = breakup.get(into, 0) + xs[mt]
         elif mf == 10:
-            products += [({"mt": mt, "za": int(x[0][22:33]), "state": int(x[0][33:44])}, *table(x)) for x in tables(texts)]
-    if [name["mt"] for name, _, v in reactions if name["mt"] == 1 and len(v) == GROUPS] != [1]:
-        raise ValueError(f"the total cross section does not have {GROUPS} groups")
+            products += [(mt, int(x[0][22:33]), int(x[0][33:44]), *table(x)) for x in tables(texts)]
+    if TOTAL_MT not in xs:
+        raise ValueError("no total cross section")
+    # (n,n') has the levels that break up
+    xs[NONELASTIC_MT] = sum((xs[mt] for mt in sorted(nonelastic_parts(xs))), np.zeros(GROUPS))
+    for mt, v in breakup.items():
+        xs[mt] = xs.get(mt, 0) + v
+    states = {}  # the levels of each nucleus
+    for mt, za, state, *_ in products:
+        if mt != ANYTHING_MT:  # its state is the number of the isomer
+            states.setdefault(za, {0}).add(state)
 
     def not_zero(items):
         for name, first, v in items:
@@ -290,7 +314,9 @@ def cross_sections(found: list[tuple[str, list[str]]]) -> dict[str, list[dict]]:
             if len(used):
                 yield {**name, "first": int(first + used[0]), "v": digits(v[used[0]:used[-1] + 1], DIGITS)}
 
-    return {"reactions": list(not_zero(reactions)), "products": list(not_zero(products))}
+    return {"reactions": list(not_zero(({"mt": mt}, 0, v) for mt, v in sorted(xs.items()))),
+            "products": list(not_zero(({"mt": mt, "za": za, "state": state, "isomer": state if mt == ANYTHING_MT else
+                                        sorted(states[za]).index(state)}, first, v) for mt, za, state, first, v in products))}
 
 
 def check_data(file: bytes, found: list[tuple[str, list[str]]], changed: list[int] = (), emptied: list[str] = ()):

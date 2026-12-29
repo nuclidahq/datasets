@@ -2,8 +2,9 @@
 Make the release files of a library: download, process, check, pack.
 
 The names have a convention: <library>-<kind>-<temperature>-v<version>-<format>.tar.gz, in the release
-<library>-<kind>-v<version>. The kind is pointwise or groupwise. A groupwise release also has <...>.reac.gz: all its ENDF
-files in one, for NIS.
+<library>-<kind>-v<version>. The kind is pointwise, groupwise, decay, nfy or sfy (the fission yields, by neutrons and
+spontaneous). The last three have no temperature. All but the pointwise releases also have the ENDF files of all the nuclides in
+one, for NIS: <...>.reac.gz, .dec.gz, .nfy.gz or .sfy.gz.
 """
 
 import hashlib
@@ -23,12 +24,16 @@ from pathlib import Path
 import rustjoy
 from rustjoy.pipeline import Pipeline
 
-from . import groupwise, pointwise
+from . import decay, groupwise, pointwise, yields
 from .download import Source, download, files, sha256
 
 BUILD = Path("build")
 FORMATS = "endf", "json"
-KINDS = {"pointwise": pointwise, "groupwise": groupwise}
+KINDS = {"pointwise": pointwise.process, "groupwise": groupwise.process, "decay": decay.process, "nfy": yields.neutron,
+         "sfy": yields.spontaneous}
+TITLES = {"decay": "radioactive decay data", "nfy": "fission yields, for fission by neutrons",
+          "sfy": "fission yields, for spontaneous fission"}
+TAPES = {"groupwise": "reac", "decay": "dec", "nfy": "nfy", "sfy": "sfy"}  # the end of the name of the file for NIS
 LOCK = Path(__file__).parents[1] / "uv.lock"
 
 
@@ -40,23 +45,23 @@ class Library:
     source: Source
     licence: str  # of the original data
     citation: str
-    temperatures: list[float]  # K
-    recipe: Pipeline
-    targets: int  # the number of targets that the library must have
-    kind: str = "pointwise"  # or groupwise
+    targets: int  # the number of nuclides that the library must have
+    kind: str = "pointwise"  # or another one of KINDS
+    temperatures: tuple[float | None, ...] = (None,)  # K. None: the data has no temperature
+    recipe: Pipeline | None = None  # None: there is no processing
 
     @property
     def release(self) -> str:
         """the tag of the GitHub release"""
         return f"{self.id}-{self.kind}-v{self.version}"
 
-    def name(self, form: str, temperature: float) -> str:
+    def name(self, form: str, temperature: float | None) -> str:
         """the name of an archive, and of the folder in it"""
         return f"{self.base(temperature)}-{form}"
 
-    def base(self, temperature: float) -> str:
+    def base(self, temperature: float | None) -> str:
         """The temperature has no decimals: 293K for 293.6 K"""
-        return f"{self.id}-{self.kind}-{int(temperature)}K-v{self.version}"
+        return self.release if temperature is None else f"{self.id}-{self.kind}-{int(temperature)}K-v{self.version}"
 
 
 class Gzip:
@@ -135,8 +140,8 @@ def compress(data: bytes, end: int = zlib.Z_FULL_FLUSH) -> bytes:
 
 def process(library: Library, data: bytes) -> dict:
     """{temperature: (ZAI, number of points, {format: part of its archive}, part of the tape)} of one file of the library"""
-    targets = KINDS[library.kind].process(data, library.recipe, library.release)
-    if targets and targets.keys() != set(library.temperatures):
+    targets = KINDS[library.kind](data, library.recipe, library.release)
+    if targets and set(targets) != set(library.temperatures):
         raise ValueError(f"the temperatures are {sorted(targets)} K, not {library.temperatures} K")
     return {t: (x.zai, x.points, {form: Archive.part(library.name(form, t), getattr(x, form)) for form in FORMATS},
                 compress(x.tape) if x.tape else None) for t, x in targets.items()}
@@ -169,19 +174,22 @@ def tools() -> dict:
         "numpy": {"version": locked["numpy"]["version"]}}
 
 
-def notice(library: Library, temperature: float) -> str:
+def notice(library: Library, temperature: float | None) -> str:
     """the origin and the licence of the data, for the release file"""
-    broadened = f"broadened to {temperature:g} K, " if temperature else ""
-    written = {"pointwise": "written as pointwise ENDF-6 files and as JSON files (with fewer points)",
-               "groupwise": f"averaged in {groupwise.GROUPS} groups. Heating, damage and gas production were added"}[library.kind]
-    return f"""{library.label}: {library.kind} neutron cross sections at {temperature:g} K
+    if library.recipe is None:
+        title = f"{library.label}: {TITLES[library.kind]}"
+        changes = """the data is in other formats, with the same values: one file for each nuclide, and a tape for NIS. This is not
+an official file"""
+    else:
+        title = f"{library.label}: {library.kind} neutron cross sections at {temperature:g} K"
+        changes = processing(library, temperature)
+    return f"""{title}
 
 Made from: {library.source.url}
 Cite: {library.citation}
 Licence of the original data: {library.licence}
 
-Changes: the cross sections were reconstructed from the resonance parameters, {broadened}and
-{written}. This is not an official file of the publisher, and
+Changes: {changes} of the publisher, and
 the publisher does not endorse it.
 
 https://github.com/nuclidahq/datasets, release {library.release}. The MIT licence of that repository is for its code, not for
@@ -189,14 +197,23 @@ this data.
 """
 
 
+def processing(library: Library, temperature: float) -> str:
+    """what was done with the cross sections"""
+    broadened = f"broadened to {temperature:g} K, " if temperature else ""
+    written = {"pointwise": "written as pointwise ENDF-6 files and as JSON files (with fewer points)",
+               "groupwise": f"averaged in {groupwise.GROUPS} groups. Heating, damage and gas production were added"}[library.kind]
+    return f"""the cross sections were reconstructed from the resonance parameters, {broadened}and
+{written}. This is not an official file"""
+
+
 def description(library: Library, script: Path, temperature: float, points: dict) -> dict[str, bytes]:
     """the files that describe the data of one temperature, and the script that made it"""
     return {"NOTICE.txt": notice(library, temperature).encode(), script.name: script.read_bytes(), "library.json": pointwise.dump({
-        "id": library.id, "label": library.label, "release": library.release, "temperature": temperature,
+        "id": library.id, "label": library.label, "release": library.release, **({} if temperature is None else {"temperature": temperature}),
         "points": sum(points.values()), "targets": sorted(points),
         "source": {"url": library.source.url, "sha256": library.source.sha256},
         "licence": library.licence, "citation": library.citation,
-        "script": script.name, "recipe": repr(library.recipe), **tools(),
+        "script": script.name, **({"recipe": repr(library.recipe), **tools()} if library.recipe else {}),
         **({"groups": groupwise.BOUNDS} if library.kind == "groupwise" else {})})}  # the bounds, eV
 
 
@@ -217,8 +234,9 @@ def build(library: Library, script: str):
     release.mkdir(parents=True)
 
     archives = {(form, t): Archive(release, library.name(form, t)) for form in FORMATS for t in library.temperatures}
-    tapes = {t: Tape(work, release / f"{library.base(t)}.reac.gz", f"{library.label}, {groupwise.GROUPS} groups, {library.release}")
-             for t in library.temperatures} if library.kind == "groupwise" else {}
+    title = f"{library.label}, {TITLES.get(library.kind) or f'{groupwise.GROUPS} groups'}, {library.release}"
+    tapes = {t: Tape(work, release / f"{library.base(t)}.{TAPES[library.kind]}.gz", title) for t in library.temperatures
+             } if library.kind in TAPES else {}
     points, failed = {t: {} for t in library.temperatures}, []
     for done, (file, task) in enumerate(in_order(library, source), 1):
         try:
@@ -245,7 +263,7 @@ def build(library: Library, script: str):
     for t, found in points.items():
         if len(found) != library.targets:
             raise SystemExit(f"{len(found)} targets, but {library.label} has {library.targets}")
-        print(f"{library.release}, {t:g} K: {len(found)} targets, {sum(found.values())} points")
+        print(f"{library.base(t)}: {len(found)} targets, {sum(found.values())} points")
     (release / f"{library.release}.py").write_bytes(script.read_bytes())
     # gzip can give other bytes on another system, but the files in it are the same
     write_sums(release / "SHA256SUMS-tar", {x.path.stem: x.sha256.hexdigest() for x in contents})

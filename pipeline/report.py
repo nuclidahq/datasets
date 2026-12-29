@@ -5,7 +5,7 @@ at all the temperatures.
     uv run --group report python -m pipeline.report build/pointwise/jeff40/release
 
 This is the same for a groupwise release, which has other checks (group_checks.py), and also plots of its gas production,
-heating, damage and isomers.
+heating, damage and isomers. The reports of the decay data and the fission yields are in tape_report.py.
 
 matplotlib draws the plots from the JSON files of the release, and LaTeX (pdflatex) makes the document. The result is
 <release>-report.pdf in the folder of the release. <release>-checks.json has the results of the checks: "passed", "-" if the
@@ -26,11 +26,12 @@ from pathlib import Path
 import matplotlib
 import numpy as np
 
+from . import tape_checks
 from .build import write_sums
-from .checks import CHECKS, POINTWISE, check_release
+from .checks import CHECKS, POINTWISE, Suite, check_release
 from .download import sha256
 from .group_checks import GROUPWISE
-from .groupwise import GROUPS
+from .groupwise import ANYTHING_MT, GROUPS
 from .pointwise import LEVELS, PRODUCTS, REACTIONS, SYMBOLS, dump, nuclide, overview, value_at
 
 matplotlib.use("pdf")
@@ -41,7 +42,6 @@ from matplotlib.ticker import LogLocator, NullFormatter  # noqa: E402
 PAGE = 7.1, 9.3  # inches
 ROWS, COLUMNS = 3, 2
 CURVES = 8  # in one plot
-ANYTHING_MT = 5
 # groupwise: the gas production, the heating (kerma), the heating of some reactions, and the damage
 PRODUCTION, KERMA, KERMA_PARTS, DAMAGE = set(range(203, 208)), {301, 302, 303, 442, 443}, {304, 318, 401, 403, 407}, set(range(444, 448))
 INTERVALS = 350  # of the energy: enough for the width of one plot in print
@@ -270,7 +270,7 @@ def draw_batch(path: Path, batch: list, kind: str = "pointwise") -> list[tuple[i
 def tex(text) -> str:
     """text for LaTeX"""
     special = {"\\": r"\textbackslash{}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}", "π": r"$\pi$", "ƛ": r"$\bar\lambda$",
-               "α": r"$\alpha$", "γ": r"$\gamma$", "²": r"\textsuperscript{2}"}
+               "α": r"$\alpha$", "β": r"$\beta$", "μ": r"$\mu$", "γ": r"$\gamma$", "²": r"\textsuperscript{2}"}
     return "".join(special.get(c, f"\\{c}" if c in "&%$#_{}" else c) for c in str(text))
 
 
@@ -291,8 +291,8 @@ def summary(checks: dict[str, dict], suite=CHECKS) -> str:
             if bad:
                 failed.append(rf"\textbf{{{tex(check.name)}}} ({len(bad)}): {', '.join(map(link, bad))}\par\vspace{{4pt}}")
     return rf"""\clearpage\fancyhead[L]{{\large\bfseries Checks}}\pdfbookmark[0]{{Checks}}{{checks}}
-Each nuclide has these checks of its ENDF files, at all the temperatures. The cross sections come from the original library: a
-failed check usually shows a problem of the original evaluation, and the data is not changed. A check with a limit is a warning
+Each nuclide has these checks of its ENDF files. The data comes from the original library: a failed
+check usually shows a problem of the original evaluation, and the data is not changed. A check with a limit is a warning
 to look at the data, and not a proof of an error.\par\vspace{{2mm}}
 {{\footnotesize\begin{{longtable}}{{@{{}}>{{\raggedright}}p{{38mm}}>{{\raggedright}}p{{95mm}}rrr@{{}}}}
 & & Passed & Failed & Not used \\ \hline\endhead
@@ -319,9 +319,8 @@ def table_of_checks(found: dict, suite=CHECKS) -> str:
 
 
 def document(info: dict, temperatures: list[float], files: list[tuple[str, list[tuple[int, int]]]], checks: dict) -> str:
-    """the LaTeX document: a title page, the summary of the checks, an index of the nuclides, and for each nuclide its checks
-    and plots"""
-    kelvin = ", ".join(f"{t:g}" for t in temperatures)
+    """the LaTeX document for cross sections: a title page, the summary of the checks, an index of the nuclides, and for each
+    nuclide its checks and plots"""
     suite = SUITES[kind_of(info)].checks
     pages = []  # (ZAI, file, first page, number of pages)
     for file, found in files:
@@ -329,14 +328,6 @@ def document(info: dict, temperatures: list[float], files: list[tuple[str, list[
         pages += [(zai, file, start, count) for (zai, count), start in zip(found, starts)]
     pages.sort()
     zais = [zai for zai, *_ in pages]
-    facts = {
-        "Release": rf"\url{{https://github.com/nuclidahq/datasets/releases/tag/{info['release']}}}",
-        "Nuclides": len(zais), "Temperatures": f"{kelvin} K",
-        "Original files": rf"\url{{{info['source']['url']}}}", "SHA-256": rf"\path{{{info['source']['sha256']}}}",
-        "Processing": f"rustjoy {info['rustjoy']['version']} ({', '.join(info['rustjoy']['features'])})",
-        "SHA-256 of rustjoy": rf"\path{{{info['rustjoy']['sha256']}}}",
-        "Citation": tex(info["citation"]), "Licence of the original data": tex(info["licence"])}
-    table = "\n".join(rf"{key} & {value} \\[4pt]" for key, value in facts.items())
     index = "\n".join(
         rf"\item[{SYMBOLS[z]}] " + " ".join(rf"\hyperlink{{{name}}}{{{name[len(SYMBOLS[z]):]}}}" for name in (nuclide(zai // 10, zai % 10) for zai in group))
         for z, group in groupby(zais, lambda zai: zai // 10000))
@@ -356,6 +347,30 @@ highest value. A plot has a reduced set of points, and very small values are not
 production and the isomers. The products of (n,anything), MT=5, have no plot. Very small values are not shown: for calculations, use
 the ENDF files. The number of a level is 0 for the ground state.""")}[kind_of(info)]
     checks = {nuclide(zai // 10, zai % 10): checks[nuclide(zai // 10, zai % 10)] for zai in zais}  # in the order of the pages
+    about = f"""Each nuclide has the results of the checks of its files, and plots of all its reactions. {about}
+In the names of the reactions, h is a \\textsuperscript{{3}}He nucleus."""
+    return frame(info, title, about, len(zais), temperatures, summary(checks, suite), rf"""\clearpage\fancyhead[L]{{\large\bfseries Nuclides}}
+\pdfbookmark[0]{{Nuclides}}{{index}}
+\begin{{multicols}}{{2}}\small\raggedright
+\begin{{list}}{{}}{{\setlength{{\labelwidth}}{{6mm}}\setlength{{\leftmargin}}{{8mm}}\setlength{{\itemsep}}{{1pt}}\setlength{{\parsep}}{{0pt}}\renewcommand{{\makelabel}}[1]{{\bfseries #1\hfil}}}}
+{index}
+\end{{list}}
+\end{{multicols}}
+{chr(10).join(body)}""")
+
+
+def frame(info: dict, title: str, about: str, count: int, temperatures: list[float], checks: str, body: str) -> str:
+    """a LaTeX document: a title page, the summary of the checks, and the body"""
+    kelvin = ", ".join(f"{t:g}" for t in temperatures)
+    tools = info.get("rustjoy")  # not if there is no processing
+    facts = {
+        "Release": rf"\url{{https://github.com/nuclidahq/datasets/releases/tag/{info['release']}}}",
+        "Nuclides": count, **({"Temperatures": f"{kelvin} K"} if kelvin else {}),
+        "Original files": rf"\url{{{info['source']['url']}}}", "SHA-256": rf"\path{{{info['source']['sha256']}}}",
+        **({"Processing": f"rustjoy {tools['version']} ({', '.join(tools['features'])})",
+            "SHA-256 of rustjoy": rf"\path{{{tools['sha256']}}}"} if tools else {}),
+        "Citation": tex(info["citation"]), "Licence of the original data": tex(info["licence"])}
+    table = "\n".join(rf"{key} & {value} \\[4pt]" for key, value in facts.items())
     return rf"""\documentclass[10pt,a4paper]{{article}}
 \usepackage[T1]{{fontenc}}
 \usepackage[utf8]{{inputenc}}
@@ -378,37 +393,55 @@ the ENDF files. The number of a level is 0 for the ground state.""")}[kind_of(in
 \begin{{tabular}}{{@{{}}p{{38mm}}p{{130mm}}@{{}}}}
 {table}
 \end{{tabular}}\par\vspace{{8mm}}
-Each nuclide has the results of the checks of its files, and plots of all its reactions. {about}
-In the names of the reactions, h is a \textsuperscript{{3}}He nucleus.\par\vspace{{4mm}}
+{about}\par\vspace{{4mm}}
 This is not an official document of the publisher of the library.
-{summary(checks, suite)}
-\clearpage\fancyhead[L]{{\large\bfseries Nuclides}}
-\pdfbookmark[0]{{Nuclides}}{{index}}
-\begin{{multicols}}{{2}}\small\raggedright
-\begin{{list}}{{}}{{\setlength{{\labelwidth}}{{6mm}}\setlength{{\leftmargin}}{{8mm}}\setlength{{\itemsep}}{{1pt}}\setlength{{\parsep}}{{0pt}}\renewcommand{{\makelabel}}[1]{{\bfseries #1\hfil}}}}
-{index}
-\end{{list}}
-\end{{multicols}}
-{chr(10).join(body)}
+{checks}
+{body}
 \end{{document}}
 """
 
 
+def save_checks(release: Path, info: dict, suite: Suite, checks: dict):
+    (release / f"{info['release']}-checks.json").write_bytes(dump({
+        "release": info["release"], "checks": {x.id: {"group": x.group, "name": x.name, "text": x.text} for x in suite.checks},
+        "nuclides": {name: {id: "-" if x is None else x or "passed" for id, x in found.items()}
+                     for name, found in sorted(checks.items())}}))
+
+
+def latex(folder: Path, text: str, output: Path):
+    """the PDF file of a document"""
+    (folder / "report.tex").write_text(text, encoding="utf-8")
+    for _ in range(2):  # the second time for the links
+        result = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "report.tex"], cwd=folder,
+                                stdout=subprocess.PIPE, text=True, errors="replace")
+        if result.returncode:
+            raise SystemExit(result.stdout[-3000:])
+    (folder / "report.pdf").replace(output)
+
+
+def add_sums(release: Path):
+    write_sums(release / "SHA256SUMS", {path.name: sha256(path) for path in release.iterdir() if path.name != "SHA256SUMS"})
+
+
 def make(release: Path) -> Path:
+    if any(path for kind in tape_checks.SUITES for path in release.glob(f"*-{kind}-v*")):
+        from . import tape_report  # it uses the functions of this file
+
+        return tape_report.make(release)
+
     def files_of(form: str) -> list[Path]:
         return sorted(release.glob(f"*-{form}.tar.gz"), key=lambda path: int(path.name.split("-")[2].removesuffix("K")))
 
     archives = files_of("json")
+    if not archives:
+        raise SystemExit(f"there is no release in {release}")
     with ProcessPoolExecutor() as pool:
         infos = list(pool.map(description, archives))
     temperatures = [info["temperature"] for info in infos]
     kind = kind_of(infos[0])
     suite = SUITES[kind]
     checks = check_release(dict(zip(temperatures, files_of("endf"), strict=True)), suite)
-    (release / f"{infos[0]['release']}-checks.json").write_bytes(dump({
-        "release": infos[0]["release"], "checks": {x.id: {"group": x.group, "name": x.name, "text": x.text} for x in suite.checks},
-        "nuclides": {name: {id: "-" if x is None else x or "passed" for id, x in found.items()}
-                     for name, found in sorted(checks.items())}}))
+    save_checks(release, infos[0], suite, checks)
     output = release.resolve() / f"{infos[0]['release']}-report.pdf"
     with tempfile.TemporaryDirectory(dir=release.parent) as folder, ProcessPoolExecutor() as pool:
         folder = Path(folder)
@@ -428,15 +461,8 @@ def make(release: Path) -> Path:
         files = [(name, task.result()) for name, task in tasks]
         if sum(len(pages) for _, pages in files) != len(infos[0]["targets"]):
             raise SystemExit("some nuclides have no plots")
-        (folder / "report.tex").write_text(document(infos[0], temperatures, files, checks), encoding="utf-8")
-        for _ in range(2):  # the second time for the links
-            result = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "report.tex"], cwd=folder,
-                                    stdout=subprocess.PIPE, text=True, errors="replace")
-            if result.returncode:
-                raise SystemExit(result.stdout[-3000:])
-        (folder / "report.pdf").replace(output)
-    sums = {path.name: sha256(path) for path in release.iterdir() if path.name != "SHA256SUMS"}
-    write_sums(release / "SHA256SUMS", sums)
+        latex(folder, document(infos[0], temperatures, files, checks), output)
+    add_sums(release)
     return output
 
 

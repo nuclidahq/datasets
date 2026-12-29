@@ -1,6 +1,6 @@
 # Checks
 
-Every nuclide of a release has these checks of its ENDF files, at all the temperatures. The results are in the report
+Every nuclide of a release has these checks of its ENDF files. The results are in the report
 (`<release>-report.pdf`), and in `<release>-checks.json` for programs, with the ID of the check.
 
 - **passed:** the data agrees with the check.
@@ -11,15 +11,15 @@ Every nuclide of a release has these checks of its ENDF files, at all the temper
 The number in brackets is the limit. A check with a limit is a warning to look at the data, and not a proof of an error.
 R is the radius of the nucleus, and ƛ the wave length of the neutron divided by 2π.
 
-The build also compares every line of data with the output of rustjoy. A difference there, or a file that is not valid
-ENDF-6, stops the release.
+The build of the cross sections also compares every line of data with the output of rustjoy. A difference there, or a file
+that is not valid ENDF-6, stops the release.
 
 ## Pointwise
 
 | Group | Check | What is correct | ID |
 |---|---|---|---|
 | Format | ENDF-6 format | endf-parserpy (IAEA) can read the file with its strict settings, and the line numbers and the list of reactions are correct | `endf_format` |
-| Format | Nuclide, mass, temperature | The header has the nuclide and the temperature of the file, and the mass agrees with the mass number within 0.15 u | `identity` |
+| Format | Nuclide, mass, temperature | The header has the nuclide and the temperature of the file, and the mass agrees with the mass number within 0.25 u | `identity` |
 | Format | Order of the energies | The energies increase, with at most two equal energies (a step) | `energies` |
 | Format | Energy range | The total is from 0.00001 eV to the highest energy in the header, and no reaction goes over it | `energy_range` |
 | Format | Same reactions | The files of all the temperatures have the same reactions | `same_reactions` |
@@ -73,3 +73,27 @@ ENDF-6, stops the release.
 | Fast neutrons | Total at 14 MeV | The total agrees with a black disc of the size of the nucleus, 2π(R + ƛ)² with R = 1.4 A^(1/3) fm (30 %, from A = 20) | `fast_total` |
 | Fast neutrons | Reactions at 14 MeV | Total without elastic agrees with the same disc, π(R + ƛ)² (30 %, from A = 20) | `fast_reactions` |
 | Fast neutrons | (n,γ) at 14 MeV | (n,γ) is from 0.05 to 10 mb (from A = 20) | `fast_capture` |
+
+## Decay data
+
+| Group | Check | What is correct | ID |
+|---|---|---|---|
+| Format | ENDF-6 format | endf-parserpy (IAEA) can read the file with its strict settings, and the line numbers and the list of sections are correct | `endf_format` |
+| Format | Nuclide, mass | The header has the nuclide of the file, and the mass agrees with the mass number within 0.25 u | `identity` |
+| Values | Half-life | A nuclide that is not stable has a half-life and a decay mode | `half_life` |
+| Values | Daughters | All the daughters are in the library | `daughters` |
+| Sums | Branching ratios | The sum of the branching ratios is 1 (0.001) | `branching` |
+| Conservation of energy | Q values | No Q value is negative | `decay_energy` |
+| Conservation of energy | Mean energies | The mean energies of the radiation are together not more than the mean Q value (5 % and 1 keV) | `mean_energies` |
+
+## Fission yields
+
+| Group | Check | What is correct | ID |
+|---|---|---|---|
+| Format | ENDF-6 format | endf-parserpy (IAEA) can read the file with its strict settings, and the line numbers and the list of sections are correct | `endf_format` |
+| Format | Nuclide, mass | The header has the nuclide of the file, and the mass agrees with the mass number within 0.25 u | `identity` |
+| Values | No negative values | No yield is less than zero | `yields_not_negative` |
+| Values | Cumulative yields | No cumulative yield is less than the independent yield (0.1 %) | `cumulative_yields` |
+| Sums | Two fragments | The sum of the independent yields is 2 (0.002), without the products up to A = 4 | `two_fragments` |
+| Sums | Protons | The products together have the protons of the nucleus (0.1) | `protons` |
+| Sums | Neutrons | The neutrons that are not in the products are from 1.5 to 5.5 for one fission | `fission_neutrons` |

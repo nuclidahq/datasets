@@ -13,7 +13,7 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Source:
-    """The archive (tar or zip) with the original files of a library."""
+    """The archive (tar or zip) with the original files of a library, or one ENDF tape with all the nuclides."""
     url: str
     name: str
     sha256: str
@@ -46,14 +46,33 @@ def download(source: Source, folder: Path) -> Path:
 
 
 def files(archive: Path) -> Iterator[tuple[str, bytes]]:
-    """the name and the contents of each file in a tar or zip archive, one by one: nothing is unpacked to the disk"""
+    """the name and the contents of each file in a tar or zip archive, or of each nuclide of an ENDF tape, one by one: nothing is
+    unpacked to the disk"""
     if zipfile.is_zipfile(archive):
         with zipfile.ZipFile(archive) as members:
             for member in members.infolist():
                 if not member.is_dir():
                     yield member.filename, members.read(member)
+    elif not tarfile.is_tarfile(archive):
+        yield from nuclides(archive)
     else:
         with tarfile.open(archive, "r|*") as members:
             for member in members:
                 if member.isfile():
                     yield member.name, members.extractfile(member).read()
+
+
+def nuclides(tape: Path) -> Iterator[tuple[str, bytes]]:
+    """the ENDF file of each nuclide (MAT) of a tape: its lines, and the first and the last lines of a tape"""
+    start, end = (f"{'':66s}{mat:4d} 0  0    0\n".encode() for mat in (1, -1))
+    found = []
+    with tape.open("rb") as lines:
+        for line in lines:
+            line = line.rstrip(b"\r\n") + b"\n"
+            if found and line[66:70] != found[-1][66:70]:  # the line between two nuclides
+                yield f"MAT {int(found[0][66:70])}", b"".join([start, *found, start.replace(b"   1 0", b"   0 0"), end])
+                found = []
+            if found or line[70:75] == b" 1451":  # not the first line of the tape
+                found.append(line)
+    if found:
+        raise ValueError(f"{tape.name} has no end")

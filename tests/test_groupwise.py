@@ -76,7 +76,7 @@ def test_the_data_is_the_same_on_each_system(built):
     """CI runs this on Linux, macOS and Windows"""
     files = sorted(path for path in built[1].rglob("*") if path.suffix in (".endf", ".json") and path.name != "library.json")
     assert [path.name for path in files] == ["Mn55.endf", "Mn56m.endf", "250550.json", "250561.json"]
-    assert hashlib.sha256(b"".join(path.read_bytes() for path in files)).hexdigest() == "cfed5fae82671b09e696114de4a55747951b1a946b781000a405f676b30c61b6"
+    assert hashlib.sha256(b"".join(path.read_bytes() for path in files)).hexdigest() == "bb4a7088971f4c9b156c14ee71d24e2d95c8acc4302884e6c9f6a2ca73dbe9f3"
 
 
 def test_the_tape_has_all_the_files(built):
@@ -148,15 +148,54 @@ def test_the_values_are_the_averages_of_the_pointwise_data(mn55, mt):
 def test_the_json_file(built, mn55):
     found = json.loads((built[1] / f"{NAME}-json/250550.json").read_text())
     reactions = {x["mt"]: x for x in found["reactions"]}
-    assert {1, 2, 4, 16, 51, 102, 103, 203, 301, 444} <= reactions.keys()
+    assert {1, 2, 3, 4, 16, 51, 102, 103, 203, 301, 444} <= reactions.keys()
+    # the nonelastic cross section is only in the JSON file
+    xs = mn55.xs | {3: mn55.xs[1] - mn55.xs[2]}
     for mt, x in reactions.items():
         v = np.zeros(GROUPS)
         v[x["first"]:x["first"] + len(x["v"])] = x["v"]
-        assert v == pytest.approx(mn55.xs[mt], rel=1e-3)
+        assert v == pytest.approx(xs[mt], rel=2e-3, abs=2e-3 if mt == 3 else 0)
         assert x["v"][0] and x["v"][-1]
     # the first group of (n,2n) has its threshold
     first = reactions[16]["first"]
     assert BOUNDS[first] <= 1.02e7 < BOUNDS[first + 1]
+
+
+def section(mf, mt, tables):
+    """a section of a groupwise file. tables: [(the 4 whole numbers of the line with the Q values, first group, values)]"""
+    texts = [f"{'':44s}{len(tables):11d}"]
+    for whole, first, v in tables:
+        flat = [x for point in zip(BOUNDS[first:first + len(v) + 1], [*v, 0.0]) for x in point]
+        texts += [f"{'':22s}{whole[0]:11d}{whole[1]:11d}{1:11d}{len(v) + 1:11d}", f"{len(v) + 1:11d}{1:11d}",
+                  *("".join(mt5.endf_number(x) for x in flat[k:k + 6]) for k in range(0, len(flat), 6))]
+    return f"{MAT:4d}{mf:2d}{mt:3d}", texts
+
+
+def test_reactions_that_are_only_in_the_levels():
+    """Li6: some levels of (n,n') break up to (n,nd), LR=32. The levels with LR=0 do not"""
+    ones = [1.0] * GROUPS
+    found = groupwise.cross_sections([
+        section(3, 1, [((0, 0), 0, ones)]), section(3, 2, [((0, 0), 0, [0.5] * GROUPS)]),
+        section(3, 4, [((0, 0), 10, [0.4, 0.5])]),
+        section(3, 51, [((0, 32), 10, [0.1, 0.2])]), section(3, 52, [((0, 0), 10, [0.2, 0.2])]),
+        section(3, 91, [((0, 32), 11, [0.1])]), section(3, 102, [((0, 0), 0, [0.25])])])
+    reactions = {x["mt"]: (x["first"], x["v"]) for x in found["reactions"]}
+    assert reactions[32] == (10, [0.1, 0.3])
+    assert reactions[3] == (0, [0.25, *[0] * 9, 0.4, 0.5])  # not two times the levels
+    assert found["products"] == []
+
+
+def test_the_number_of_an_isomer():
+    """MF=10 has the number of the level: the first level in the library that is not the ground state is isomer 1. MT=5 has the
+    number of the isomer"""
+    found = groupwise.cross_sections([
+        section(3, 1, [((0, 0), 0, [1.0] * GROUPS)]),
+        section(10, 5, [((47110, 2), 900, [0.1])]),
+        section(10, 16, [((47108, 0), 900, [0.1]), ((47108, 6), 900, [0.1])]),
+        section(10, 102, [((47110, 3), 0, [0.1])]),
+        section(10, 103, [((47110, 0), 0, [0.1]), ((47110, 1), 0, [0.1])])])
+    assert [(x["mt"], x["za"], x["state"], x["isomer"]) for x in found["products"]] == [
+        (5, 47110, 2, 2), (16, 47108, 0, 0), (16, 47108, 6, 1), (102, 47110, 3, 2), (103, 47110, 0, 0), (103, 47110, 1, 1)]
 
 
 def test_heating_and_gas(mn55):

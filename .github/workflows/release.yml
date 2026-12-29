@@ -8,7 +8,7 @@ name: release
 on:
   push:
     branches: [main]
-    tags: ["*-pointwise-v*", "*-groupwise-v*"]
+    tags: ["*-pointwise-v*", "*-groupwise-v*", "*-decay-v*", "*-nfy-v*", "*-sfy-v*"]
   workflow_dispatch:
     inputs:
       library:
@@ -22,6 +22,9 @@ on:
           - groupwise/endfbviii1
           - groupwise/jeff40
           - groupwise/tendl2025
+          - decay/jeff40
+          - nfy/jeff40
+          - sfy/jeff40
 
 permissions:
   contents: read
