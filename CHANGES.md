@@ -1,5 +1,9 @@
 # Changes
 
+## jeff40-pointwise-v3, endfbviii1-pointwise-v3, jeff40-groupwise-v3, endfbviii1-groupwise-v3
+
+Made with rustjoy 0.8.0 (v2: 0.7.0). All values are the same as in v2.
+
 ## jeff40-groupwise-v2, endfbviii1-groupwise-v2
 
 Adds data to the JSON files. The cross sections in the ENDF files are the same as in v1.

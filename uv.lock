@@ -400,7 +400,7 @@ report = [
 requires-dist = [
     { name = "endf-parserpy", specifier = "==0.19.0" },
     { name = "numpy", specifier = "==2.5.5" },
-    { name = "rustjoy", specifier = "==0.7.0" },
+    { name = "rustjoy", specifier = "==0.8.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -622,15 +622,15 @@ wheels = [
 
 [[package]]
 name = "rustjoy"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d4/40/b2ad911de0b28e574493e5a5ef65d99524790420e0f272b18a1e5301f287/rustjoy-0.7.0.tar.gz", hash = "sha256:cb2a0221f55036056f0cd7f28aba3c0cac3c7428b557d9ae13a7f29db89d48d7", size = 1361988, upload-time = "2026-12-21T21:10:20.317Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/51/b6/75af813bdd607cfc0e49b97a709c31bba26e1d338bbaf2b4b346405639e0/rustjoy-0.8.0.tar.gz", hash = "sha256:e304c87bc7855c0b5d95758c5c6270c1fac6ac7d109f95cfc63cccb752961d6d", size = 1532721, upload-time = "2026-12-29T21:09:37.441Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ea/94/832f42d632cc374d033aea9499613b75e0822213b2358936e2a35085a1aa/rustjoy-0.7.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:620f622a815b867ec01f2810bb5607278e391bb79935914d02ac23dc2325821c", size = 4094027, upload-time = "2026-12-21T21:10:12.055Z" },
-    { url = "https://files.pythonhosted.org/packages/e9/15/f0b72c75c4147082a7ed01451685bf34663f8ca33aabae8dabf3a4d23532/rustjoy-0.7.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:5ea365219b19be9420680788fdebaa1ba5b990d2242d54fc87d6d72fffd10e6a", size = 3804190, upload-time = "2026-12-21T21:10:14.074Z" },
-    { url = "https://files.pythonhosted.org/packages/63/be/c3e489fa13367d5033b8761c55ee5e3d721bca0ae7f227473bbab81a1fc0/rustjoy-0.7.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:b75d25ba427b8ddd42cc5e499b953f3a0f3d298c3292b6ddf657eaa51a5cc3a3", size = 4008061, upload-time = "2026-12-21T21:10:15.639Z" },
-    { url = "https://files.pythonhosted.org/packages/b4/d0/dbae078f6e95a970a126c84561d405badd84437681d01590f1c014267d5a/rustjoy-0.7.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:409f0681a7c5a84260fd133d7b3163430e23988db3c44a877be1ce3adfb1e62d", size = 4285231, upload-time = "2026-12-21T21:10:17.034Z" },
-    { url = "https://files.pythonhosted.org/packages/73/84/861467423e71ca00ee85fc06a3815e0d481353d0eb205b1597f7a171176c/rustjoy-0.7.0-cp310-abi3-win_amd64.whl", hash = "sha256:366e5873fe6f3450fd80be973194de6934bb0225d10c15c96587a9578a4169c5", size = 4215538, upload-time = "2026-12-21T21:10:18.815Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/fe/901313e97f66eec75e3b09b2732fabbbcc54a42e57902e0f742422e148b1/rustjoy-0.8.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:bf8011b23034943e3f1aaf4095760abbd409ea416dbd6dfa8c7947ea1256d219", size = 4444325, upload-time = "2026-12-29T21:09:29.09Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/66/d89a2256e4b59672280ef1fa7ffbd369c483bca0500ea80cd49a0162de66/rustjoy-0.8.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:cc376515a95a8b260afd3ad06dce9dad6d5800be8cb27542d8019be24a64a049", size = 4144752, upload-time = "2026-12-29T21:09:30.681Z" },
+    { url = "https://files.pythonhosted.org/packages/20/a6/3e78ea5e9f7b3bda5927b03abcaba12cc6239faef7fd88783a5ed66e6b25/rustjoy-0.8.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:ad662e6591afe1f30e83a1a07f461c1ed43ade4f7237e8444235b5618229d4d9", size = 4360582, upload-time = "2026-12-29T21:09:32.311Z" },
+    { url = "https://files.pythonhosted.org/packages/68/8c/1b5d2a0638b929f39bb43c0be95a5754af5d1504250facf820dde5251507/rustjoy-0.8.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:3a1d4b318451436db0b3e6925e982f37069e913a71f232360df8bc83975b4b37", size = 4691761, upload-time = "2026-12-29T21:09:34.148Z" },
+    { url = "https://files.pythonhosted.org/packages/73/ed/ead00e2126534517b886cac786083215abe6c16fdaa6fc8c18e509208f24/rustjoy-0.8.0-cp310-abi3-win_amd64.whl", hash = "sha256:750e1b936feec564a6ed3e80712827b7eaee3d32f5f108151b44f3cc322abbb4", size = 4594479, upload-time = "2026-12-29T21:09:35.87Z" },
 ]
 
 [[package]]
