@@ -71,8 +71,9 @@ def decay_table(data: dict[int, dict], checks: dict) -> str:
                               + (f" ({nuclide(m['daughter'] // 10, m['daughter'] % 10)})" if m["daughter"] else "") for m in x["modes"])
             problems = [text for found in checks[name].values() for text in found or []]
             shown = rf"\bad{{{name}}}" if problems else name
-            modes = r"\newline ".join([modes, *(rf"\bad{{{tex(text)}}}" for text in problems)])
-            energies = " & ".join(f"{v / 1e3:.5g}" for v in x["energies"].values())
+            # a stable nuclide has no modes, and LaTeX does not permit a new line at the start
+            modes = r"\newline ".join([modes] * bool(modes) + [rf"\bad{{{tex(text)}}}" for text in problems])
+            energies = " & ".join(f"{v / 1e3:.5g}" for v in (x["energies"][k] for k in ("light", "electromagnetic", "heavy")))
             rows.append(rf"\leavevmode{mark}\hypertarget{{{name}}}{{{shown}}} & {tex(time(x['half_life']))} & {modes} & {energies} \\")
     return rf"""\clearpage\fancyhead[L]{{\large\bfseries Nuclides}}\pdfbookmark[0]{{Nuclides}}{{nuclides}}
 {{\footnotesize\begin{{longtable}}{{@{{}}p{{16mm}}p{{24mm}}>{{\raggedright}}p{{76mm}}rrr@{{}}}}
@@ -105,8 +106,10 @@ def draw_yields(path: Path, data: dict[int, dict]):
             for ax, places, scale, title, axis in zip(axes, (mass, mass, charge), ("linear", "log", "log"),
                                                       ("Yield by mass", "Yield by mass, logarithmic", "Yield by element"),
                                                       ("Mass number A", "Mass number A", "Atomic number Z")):
-                for color, e, values in zip((COLORS[0], COLORS[1], COLORS[5], COLORS[7]), x["energies"], x["independent"]):
-                    ax.plot(*sums(places, values), color=color, linewidth=0.9, marker=".", markersize=2.5, label=energy_name(e))
+                # another type of line after the last colour
+                styles = ((color, line) for line in ("-", "--", ":") for color in COLORS)
+                for (color, line), e, values in zip(styles, x["energies"], x["independent"]):
+                    ax.plot(*sums(places, values), color=color, linestyle=line, linewidth=0.9, marker=".", markersize=2.5, label=energy_name(e))
                 ax.set_yscale(scale)
                 ax.set_xlabel(axis)
                 ax.set_ylabel("Independent yield for one fission")

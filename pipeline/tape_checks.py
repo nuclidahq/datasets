@@ -77,46 +77,46 @@ def daughters_of(f: File) -> list[int]:
 
 def compare(facts: dict[str, list[int]]) -> dict[str, dict]:
     names = facts.keys()
-    return {name: {daughters.__name__: [f"{x} is not in the library" for x in (nuclide(y // 10, y % 10) for y in found)
+    return {name: {daughters.__name__: [f"{x} is not in the library" for x in dict.fromkeys(nuclide(y // 10, y % 10) for y in found)
                                         if x not in names] if found else None} for name, found in facts.items()}
 
 
 # ---------- fission yields ----------
 
 def each_energy(f: File):
-    """(the text of the energy, [(Z, A, independent, cumulative)])"""
+    """(the energy in eV, its text, [(Z, A, independent, cumulative)])"""
     data = f.data
     for e, one, two in zip(data["energies"], data["independent"], data["cumulative"]):
-        yield f"{e:.4g} eV", [(p // 10000, p // 10 % 1000, x, y) for p, x, y in zip(data["products"], one, two)]
+        yield e, f"{e:.4g} eV", [(p // 10000, p // 10 % 1000, x, y) for p, x, y in zip(data["products"], one, two)]
 
 
 def yields_not_negative(files):
-    return [f"{e}: {sum(min(x, y) < 0 for *_, x, y in found)} products" for e, found in each_energy(files[None])
+    return [f"{e}: {sum(min(x, y) < 0 for *_, x, y in found)} products" for _, e, found in each_energy(files[None])
             if any(min(x, y) < 0 for *_, x, y in found)]
 
 
 def cumulative_yields(files):
-    return [f"{e}: {less} products" for e, found in each_energy(files[None])
+    return [f"{e}: {less} products" for _, e, found in each_energy(files[None])
             if (less := sum(y < x * (1 - 1e-3) for *_, x, y in found))]
 
 
 def two_fragments(files):
-    sums = ((e, sum(x for _, a, x, _ in found if a > LIGHT)) for e, found in each_energy(files[None]))
+    sums = ((e, sum(x for _, a, x, _ in found if a > LIGHT)) for _, e, found in each_energy(files[None]))
     return [f"{e}: the sum is {total:.6g}" for e, total in sums if abs(total - 2) > 2e-3]
 
 
 def protons(files):
     f = files[None]
-    sums = ((e, sum(z * x for z, _, x, _ in found)) for e, found in each_energy(f))
+    sums = ((e, sum(z * x for z, _, x, _ in found)) for _, e, found in each_energy(f))
     return [f"{e}: the products have {total:.5g} protons, and not {f.za // 1000}" for e, total in sums if abs(total - f.za // 1000) > 0.1]
 
 
 def fission_neutrons(files):
     f = files[None]
     problems = []
-    for e, found in each_energy(f):
+    for energy, e, found in each_energy(f):
         # the neutron that starts the fission has an energy: 0 is for spontaneous fission
-        free = f.za % 1000 + (not e.startswith("0 ")) - sum(a * x for _, a, x, _ in found)
+        free = f.za % 1000 + (energy > 0) - sum(a * x for _, a, x, _ in found)
         if not 1.5 <= free <= 5.5:
             problems.append(f"{e}: {free:.4g} neutrons")
     return problems

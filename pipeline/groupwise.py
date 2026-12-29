@@ -194,6 +194,8 @@ def tape_of(file: bytes) -> bytes:
 
 
 def tape_start(title: str) -> bytes:
+    if len(title) > 66:
+        raise ValueError(f"the title of a tape can have 66 characters, not {len(title)}: {title}")
     return f"{title:66s}   1 0  0    0\n".encode("ascii")
 
 
