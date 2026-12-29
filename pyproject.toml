@@ -5,7 +5,7 @@ description = "Open nuclear data libraries, processed with rustjoy"
 license = "MIT"
 requires-python = ">=3.12"
 # the versions are fixed: another version can change the data
-dependencies = ["rustjoy==0.7.0", "numpy==2.5.5", "endf-parserpy==0.19.0"]
+dependencies = ["rustjoy==0.8.0", "numpy==2.5.5", "endf-parserpy==0.19.0"]
 
 [dependency-groups]
 dev = ["pytest"]

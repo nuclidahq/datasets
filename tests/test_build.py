@@ -47,7 +47,7 @@ def test_the_data_is_the_same_on_each_system(built):
              if path.suffix in (".endf", ".json") and path.name != "library.json"}
     found = sha256_of(b"".join(name.encode() + data for name, data in sorted(files.items())))
     assert len(files) == 60
-    assert found == "027741e10bbc505f0027c314475b5a715455f0d33ea7c6190fbff0fd4ebda9c4"
+    assert found == "1951a2333d2f97f04f3d36cedbbc8dfd80e81e83dc15c45866c96402cfa94a3c"
 
 
 @pytest.mark.parametrize("form, names", [
@@ -64,8 +64,8 @@ def test_an_archive(built, form, names, temperature, changes):
     info = json.loads((folder / "library.json").read_text())
     assert (info["id"], info["label"], info["release"], info["targets"]) == ("test1", "TEST-1", "test1-pointwise-v3", [250550, 250561])
     assert info["temperature"] == temperature
-    assert info["rustjoy"] == {"version": "0.7.0", "features": ["pure-libm"],
-                               "sha256": "cb2a0221f55036056f0cd7f28aba3c0cac3c7428b557d9ae13a7f29db89d48d7"}
+    assert info["rustjoy"] == {"version": "0.8.0", "features": ["pure-libm"],
+                               "sha256": "e304c87bc7855c0b5d95758c5c6270c1fac6ac7d109f95cfc63cccb752961d6d"}
     assert (info["script"], len(info["source"]["sha256"])) == ("small.py", 64)
     notice = (folder / "NOTICE.txt").read_text()
     assert changes in notice
@@ -94,7 +94,7 @@ def test_the_endf_file_has_the_cross_sections_of_rustjoy(built, temperature):
     assert float(header[3][:9] + "e" + header[3][9:11]) == pytest.approx(temperature)
     assert [line[:66].strip() for line in header[4:14]] == ["a test"] * 5 + [
         f"Pointwise cross sections at {temperature:g} K", "Release test1-pointwise-v3 of github.com/nuclidahq/datasets",
-        f"Made with rustjoy 0.7.0 (NJOY2016), RECONR{' and BROADR' if temperature else ''}",
+        f"Made with rustjoy 0.8.0 (NJOY2016), RECONR{' and BROADR' if temperature else ''}",
         "Not an official file of the library. SHA-256 of the original:", sha256_of(original)]
 
 

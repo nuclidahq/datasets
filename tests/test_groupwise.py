@@ -76,7 +76,7 @@ def test_the_data_is_the_same_on_each_system(built):
     """CI runs this on Linux, macOS and Windows"""
     files = sorted(path for path in built[1].rglob("*") if path.suffix in (".endf", ".json") and path.name != "library.json")
     assert [path.name for path in files] == ["Mn55.endf", "Mn56m.endf", "250550.json", "250561.json"]
-    assert hashlib.sha256(b"".join(path.read_bytes() for path in files)).hexdigest() == "bb4a7088971f4c9b156c14ee71d24e2d95c8acc4302884e6c9f6a2ca73dbe9f3"
+    assert hashlib.sha256(b"".join(path.read_bytes() for path in files)).hexdigest() == "847c1824a9dca915609acd58023e84484d3e65e1bc6006de3c73f1fb4d0da4b0"
 
 
 def test_the_tape_has_all_the_files(built):
