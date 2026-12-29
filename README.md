@@ -1,11 +1,13 @@
 # Nuclida datasets
 
-Neutron cross sections from the major nuclear data libraries, processed with
-[rustjoy](https://github.com/nuclidahq/rustjoy) and ready to use.
+Neutron cross sections, decay data and fission yields from the major nuclear data libraries, ready to use. The cross sections
+are processed with [rustjoy](https://github.com/nuclidahq/rustjoy).
 
 You can plot this data at [data.nuclida.com](https://data.nuclida.com).
 
 ## Libraries
+
+Cross sections:
 
 | Library | Targets | Scripts |
 |---|---|---|
@@ -17,13 +19,23 @@ You can plot this data at [data.nuclida.com](https://data.nuclida.com).
 - **Groupwise:** averages in the 1102 energy groups of UKAEA at 293.6 K, for activation and inventory calculations with
   [NIS](https://github.com/nuclidahq/nis). It also has isomer production, gas production, heating and damage.
 
+Decay data and fission yields:
+
+| Library | Data | Nuclides | Script |
+|---|---|---|---|
+| JEFF-4.0 | decay data | 3852 | [decay](libraries/decay/jeff40.py) |
+| JEFF-4.0 | yields, fission by neutrons | 19 | [nfy](libraries/nfy/jeff40.py) |
+| JEFF-4.0 | yields, spontaneous fission | 3 | [sfy](libraries/sfy/jeff40.py) |
+
+These files have the values of the library, with no processing. They are checked, and written in other formats.
+
 ## Download
 
-Get the files from the [releases page](https://github.com/nuclidahq/datasets/releases). A release has one library, pointwise
-or groupwise, with one file for each temperature and format:
+Get the files from the [releases page](https://github.com/nuclidahq/datasets/releases). A release has one library and one
+kind of data, with one file for each temperature and format:
 
 ```
-<library>-<pointwise or groupwise>-<temperature>-v<version>-<format>.tar.gz
+<library>-<kind>-<temperature>-v<version>-<format>.tar.gz
 ```
 
 | Example | Contents |
@@ -36,6 +48,9 @@ or groupwise, with one file for each temperature and format:
 
 A groupwise release has one more file, `jeff40-groupwise-293K-v1.reac.gz`: the ENDF files of all nuclides in one file, for
 NIS. Unpack it with `gunzip`, and give it to NIS as the reaction data.
+
+Decay data and fission yields have no temperature: `jeff40-decay-v1-json.tar.gz`. Their files for NIS are
+`jeff40-decay-v1.dec.gz`, `jeff40-nfy-v1.nfy.gz` and `jeff40-sfy-v1.sfy.gz`.
 
 The file names have no decimals: `293K` is 293.6 K.
 
@@ -116,7 +131,35 @@ sigma = capture["v"]               # barns, one value for each group
 
 `first` is the number of the first group, from 0. The groups that are not in `v` are zero. `products` has the production of
 isomers and residual nuclei in the same form, with `za` (1000 × Z + A) and `state`. The state is the number of the level (0 is the
-ground state), but for MT=5 it is the number of the isomer.
+ground state), but for MT=5 it is the number of the isomer. `isomer` is always the number of the isomer.
+
+Decay data, one file per nuclide:
+
+```python
+import json
+
+data = json.load(open("jeff40-decay-v1-json/270600.json"))  # Co60
+half_life = data["half_life"]  # s, None if it is stable
+photons = data["energies"]["electromagnetic"]  # eV, the mean energy for one decay. Also "light" (electrons) and "heavy"
+for mode in data["modes"]:
+    print(mode["rtyp"], mode["branching"], mode["q"], mode["daughter"], mode["emitted"])
+```
+
+`rtyp` is the ENDF number of the decay mode: 1 β-, 2 β+ or electron capture, 3 isomeric transition, 4 α, 5 n, 6 spontaneous
+fission, 7 p. More digits are more steps: 1.5 is β- and then n. `emitted` has the n, p and α that leave. The spectra are only in
+the ENDF files.
+
+Fission yields, one file per nuclide:
+
+```python
+import json
+
+data = json.load(open("jeff40-nfy-v1-json/922350.json"))
+data["energies"]        # eV, of the neutron
+data["products"]        # the numbers of the nuclides
+data["independent"][0]  # the yield of each product for one fission, at the first energy
+data["cumulative"][0]
+```
 
 ## Process a library yourself
 
@@ -163,6 +206,14 @@ FISPACT-II:
 6. Write the files, and check them in the same way. Some originals have numbers in unused fields that must be 0 in ENDF-6: these
    are 0 here, and the header says where.
 
+Decay data and fission yields:
+
+1. Check that every ENDF file is valid ENDF-6.
+2. Write one ENDF file and one JSON file for each nuclide, with the values of the original. Two decay files have a TAB in their
+   description: it is a space here, because ENDF-6 does not permit it.
+3. Write the file for NIS. It is the same, but in some places NIS needs 12 numbers for a discrete line where ENDF-6 permits 8:
+   the 4 new numbers are 0.
+
 The script stops if any nuclide fails or is missing.
 
 To make the report, you also need LaTeX (`pdflatex`):
@@ -194,7 +245,7 @@ gunzip -c jeff40-pointwise-293K-v1-endf.tar.gz | sha256sum
 
 | Folder | Contents |
 |---|---|
-| `libraries/pointwise/`, `libraries/groupwise/` | one script per library: source, recipe and version |
+| `libraries/<kind>/` | one script per library: source, recipe and version |
 | `pipeline/` | the code shared by all libraries |
 | `tests/` | run with `uv run --group report pytest` |
 
@@ -219,7 +270,7 @@ The code in this repository is under the [MIT licence](LICENSE). The data is not
 | Library | Licence | Please cite |
 |---|---|---|
 | ENDF/B-VIII.1 | no licence text given by the NNDC; citation requested | [10.11578/endf/2571022](https://doi.org/10.11578/endf/2571022) |
-| JEFF-4.0 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [10.82555/e9ajn-a3p20](https://doi.org/10.82555/e9ajn-a3p20) |
+| JEFF-4.0 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | cross sections [10.82555/e9ajn-a3p20](https://doi.org/10.82555/e9ajn-a3p20), decay data [10.82555/tw0c6-t1386](https://doi.org/10.82555/tw0c6-t1386), yields [10.82555/trtwt-k2828](https://doi.org/10.82555/trtwt-k2828) and [10.82555/tccek-e9s26](https://doi.org/10.82555/tccek-e9s26) |
 | TENDL-2025 | no licence text found; citation requested | [10.1016/j.nds.2019.01.002](https://doi.org/10.1016/j.nds.2019.01.002) |
 
 Each download has a `NOTICE.txt` with this information.

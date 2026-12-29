@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pipeline import checks, group_checks
+from pipeline import checks, group_checks, tape_checks
 from pipeline.checks import BOLTZMANN, CHECKS, File
 
 AWR = 58.4269
@@ -185,4 +185,4 @@ def test_the_files_of_a_release(built):
 
 def test_the_list_of_the_checks():
     text = (Path(checks.__file__).parent.parent / "CHECKS.md").read_text(encoding="utf-8")
-    assert text == checks.markdown(group_checks.CHECKS), "run: uv run python -m pipeline.checks"
+    assert text == checks.markdown(group_checks.CHECKS, tape_checks.DECAY_CHECKS, tape_checks.YIELD_CHECKS), "run: uv run python -m pipeline.checks"

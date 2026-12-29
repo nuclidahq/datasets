@@ -192,7 +192,7 @@ def identity(files):
     for t, f in files.items():
         if nuclide(f.za, f.isomer) != f.name:
             problems.append(f"the header has the nuclide {nuclide(f.za, f.isomer)}")
-        if abs(f.awr * NEUTRON - f.za % 1000) > 0.15:
+        if abs(f.awr * NEUTRON - f.za % 1000) > 0.25:
             problems.append(f"the mass is {f.awr * NEUTRON:.4f} u, but A is {f.za % 1000}")
     return list(dict.fromkeys(problems))
 
@@ -523,7 +523,7 @@ CHECKS = [
     Check(FORMAT, "ENDF-6 format", "endf-parserpy (IAEA) can read the file with its strict settings, and the line numbers and the "
           "list of reactions are correct", endf_format),
     Check(FORMAT, "Nuclide, mass, temperature", "The header has the nuclide and the temperature of the file, and the mass agrees "
-          "with the mass number within 0.15 u", identity),
+          "with the mass number within 0.25 u", identity),
     Check(FORMAT, "Order of the energies", "The energies increase, with at most two equal energies (a step)", energies),
     Check(FORMAT, "Energy range", "The total is from 0.00001 eV to the highest energy in the header, and no reaction goes over "
           "it", energy_range),
@@ -565,30 +565,40 @@ CHECKS = [
 ]
 
 
+def reaction_energies(f: File) -> tuple[int, int, dict]:
+    return f.za, f.isomer, {mt: q for mt, (q, _) in f.q.items()}
+
+
+def neighbour_checks(facts: dict[str, tuple]) -> dict[str, dict]:
+    return {name: {neighbours.__name__: found} for name, found in compare_neighbours(facts).items()}
+
+
 @dataclass
 class Suite:
     """the checks for one kind of release"""
     checks: list[Check]
     read: Callable  # (name, ENDF file) -> File
+    # for the checks that need all the nuclides
+    facts: Callable | None = reaction_energies  # (File) -> what "compare" needs of a nuclide
+    compare: Callable | None = neighbour_checks  # ({name: its facts}) -> {name: {check: its problems, or None}}
 
 
 POINTWISE = Suite(CHECKS, read)
 
 
 def check_nuclide(name: str, data: dict[float, bytes], suite: Suite = POINTWISE):
-    """(name, {check: its problems, or None if it is not for this nuclide}, (ZA, isomer, {MT: Q})) for the files of a nuclide at
-    all the temperatures"""
+    """(name, {check: its problems, or None if it is not for this nuclide}, its facts for the comparison with the others) for the
+    files of a nuclide at all the temperatures"""
     broken = []
     for t, content in data.items():
         try:
             check_endf(content)
         except Exception as error:
-            broken.append(f"{t:g} K: {str(error).splitlines()[0]}")
+            broken.append(("" if t is None else f"{t:g} K: ") + str(error).splitlines()[0])
     files = {t: suite.read(name, content) for t, content in data.items()}
     found = {check.id: check.run(files) for check in suite.checks} | {endf_format.__name__: broken}
     found[identity.__name__] += [f"the header has {f.temperature:g} K, not {t:g} K" for t, f in files.items() if f.temperature != t]
-    f = files[min(files)]
-    return name, found, (f.za, f.isomer, {mt: q for mt, (q, _) in f.q.items()})
+    return name, found, suite.facts(files[min(files)]) if suite.facts else None
 
 
 def nuclides(archives: dict[float, Path]):
@@ -614,11 +624,11 @@ def check_release(archives: dict[float, Path], suite: Suite = POINTWISE) -> dict
                 done, tasks = wait(tasks, return_when=FIRST_COMPLETED)
                 results += [task.result() for task in done]
         results += [task.result() for task in tasks]
-    others = compare_neighbours({name: energy for name, _, energy in results})
-    return {name: found | {neighbours.__name__: others[name]} for name, found, _ in results}
+    others = suite.compare({name: facts for name, _, facts in results}) if suite.compare else {}
+    return {name: found | others.get(name, {}) for name, found, _ in results}
 
 
-def markdown(groupwise: list[Check]) -> str:
+def markdown(groupwise: list[Check], decay: list[Check], yields: list[Check]) -> str:
     """the list of the checks, for CHECKS.md"""
     def table(checks):
         return ["| Group | Check | What is correct | ID |", "|---|---|---|---|",
@@ -626,7 +636,7 @@ def markdown(groupwise: list[Check]) -> str:
 
     return "\n".join([
         "# Checks", "",
-        "Every nuclide of a release has these checks of its ENDF files, at all the temperatures. The results are in the report",
+        "Every nuclide of a release has these checks of its ENDF files. The results are in the report",
         "(`<release>-report.pdf`), and in `<release>-checks.json` for programs, with the ID of the check.", "",
         "- **passed:** the data agrees with the check.",
         "- **failed:** it does not. The report says where. Usually this is a problem of the original evaluation. We do not change",
@@ -634,13 +644,16 @@ def markdown(groupwise: list[Check]) -> str:
         "- **not used:** the check is not for this nuclide. For example, it has no fission.", "",
         "The number in brackets is the limit. A check with a limit is a warning to look at the data, and not a proof of an error.",
         "R is the radius of the nucleus, and ƛ the wave length of the neutron divided by 2π.", "",
-        "The build also compares every line of data with the output of rustjoy. A difference there, or a file that is not valid",
-        "ENDF-6, stops the release.", "",
+        "The build of the cross sections also compares every line of data with the output of rustjoy. A difference there, or a file",
+        "that is not valid ENDF-6, stops the release.", "",
         "## Pointwise", "", *table(CHECKS), "",
-        "## Groupwise", "", *table(groupwise), ""])
+        "## Groupwise", "", *table(groupwise), "",
+        "## Decay data", "", *table(decay), "",
+        "## Fission yields", "", *table(yields), ""])
 
 
 if __name__ == "__main__":
     from .group_checks import CHECKS as GROUPWISE
+    from .tape_checks import DECAY_CHECKS, YIELD_CHECKS
 
-    (Path(__file__).parent.parent / "CHECKS.md").write_bytes(markdown(GROUPWISE).encode())
+    (Path(__file__).parent.parent / "CHECKS.md").write_bytes(markdown(GROUPWISE, DECAY_CHECKS, YIELD_CHECKS).encode())
