@@ -171,7 +171,8 @@ def test_a_reaction_that_is_zero(cold):
     assert not tool.sections(lines, {103})[103][1].any()
     assert np.array_equal(tool.sections(lines, {2})[2][1], tool.sections(cold, {2})[2][1])
     assert tool.remove_wrong_points(cold, zero, x[-1]) == (cold, [])
-    assert tool.remove_wrong_points(cold, wanted, 0) == (cold, [])
+    same, changed = tool.remove_wrong_points(cold, wanted, original.highest_resonance(MN55))
+    assert same is cold and changed == []
 
 
 def test_the_total_is_the_sum_of_its_parts(cold):
