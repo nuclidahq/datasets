@@ -45,9 +45,10 @@ from rustjoy.operations import (
     Sixpak,
     Unresolved,
 )
+from rustjoy.pipeline import Pipeline
 
 from . import mt5
-from .original import extend_tables
+from .original import add_masses, extend_tables
 from .pointwise import (
     BALANCE_MIN,
     ELASTIC_MT,
@@ -73,6 +74,9 @@ from .pointwise import (
 BOUNDS = [float(x) for x in Path(__file__).with_name("ukaea1102.txt").read_text().split()]  # eV
 GROUPS = len(BOUNDS) - 1
 ANYTHING_MT = 5
+# the notes of run
+NO_MASS = "The mass of He5 and He6 was missing in the original"
+NO_TABLE = "The unresolved resonances of the original end too early: no UNRESR"
 DIGITS = 4
 HISTOGRAM = 1  # the interpolation law: a constant value in each group
 # (n,p), (n,d), (n,t), (n,h) and (n,α), and their levels
@@ -142,13 +146,15 @@ def endf_file(found: list[tuple[str, list[str]]], original: bytes, notes: list[s
       - its description (MF=1, MT=451): written again here, with the text lines of the original file and notes
       - MF=2, MT=152, which is only for NJOY: left out
       - the last 4 numbers in the first line of each cross section (MF=3): they must be 0
+      - the 4th number in the third line of the file: it must be 0, but it is 5 in some originals
       - no line numbers"""
     (place, head), *data = found
     data = [(section, texts) for section, texts in data if section[4:] != " 2152"]
     mat, empty = place[:4], f"{'':66s}"
     text = original_header(original) + notes
     size = 4 + len(text) + 1 + len(data)
-    head = [*head[:3], f"{head[3][:11]} 0.000000+0{head[3][22:44]}{len(text):11d}{1 + len(data):11d}", *text,
+    # the 4th number of the third line must be 0
+    head = [*head[:2], f"{head[2][:33]}{0:11d}{head[2][44:]}", f"{head[3][:11]} 0.000000+0{head[3][22:44]}{len(text):11d}{1 + len(data):11d}", *text,
             *(f"{'':22s}{int(section[4:6]):11d}{int(section[6:]):11d}{n:11d}{0:11d}"
               for section, n in [(place, size), *((section, len(texts)) for section, texts in data)])]
     out = [f"{notes[0]:66s}   1 0  0    0\n".encode("ascii")]
@@ -344,6 +350,27 @@ def check_data(file: bytes, found: list[tuple[str, list[str]]], changed: list[in
 
 # ---------- all the files of a target ----------
 
+def run(steps, evaluation: rustjoy.Evaluation, text: str):
+    """(the result of the steps, the notes for the header). If NJOY stops because of one of two known errors in the original file,
+    it runs again without the error:
+      - no mass of He5 or He6: they get their mass
+      - the table of the unresolved resonances ends too early: without UNRESR. It gives no other result, because the
+        cross sections have no self-shielding here"""
+    notes = []
+    while True:
+        try:
+            return steps.run(evaluation, threads=1), notes
+        except rustjoy.FlowError as error:  # it has a tape, which cannot go to another process
+            if "awp is zero" in str(error) and NO_MASS not in notes:
+                evaluation = rustjoy.Evaluation.from_bytes(add_masses(text).encode("latin-1"))
+                notes.append(NO_MASS)
+            elif "error in rdunf2" in str(error) and NO_TABLE not in notes:
+                steps = steps.replace("branch 2 / Unresolved", Pipeline(()))
+                notes.append(NO_TABLE)
+            else:
+                raise ValueError(f"{type(error).__name__}: {error}") from None
+
+
 def process(data: bytes, steps, release: str) -> dict[float, Target]:
     """{temperature in K: the files of the target} of an ENDF file; empty if it is not a neutron evaluation"""
     if not is_endf(data):
@@ -354,10 +381,7 @@ def process(data: bytes, steps, release: str) -> dict[float, Target]:
         return {}
     za = round(evaluation.za)
     zai = za * 10 + evaluation.isomer
-    try:
-        result = steps.run(evaluation, threads=1)
-    except rustjoy.FlowError as error:  # it has a tape, which cannot go to another process
-        raise ValueError(f"{type(error).__name__}: {error}") from None
+    result, repaired = run(steps, evaluation, text)
     found = sections(result.to_bytes().decode("ascii"))
     temperature = mt5.number(found[0][1][3][:11])
     complete, changed = complete_sums(found)
@@ -365,7 +389,7 @@ def process(data: bytes, steps, release: str) -> dict[float, Target]:
     endf, emptied = empty_fields(lambda now, emptied: endf_file(now, data, [
         f"Cross sections in the UKAEA {GROUPS} groups at {temperature:g} K", f"Release {release} of github.com/nuclidahq/datasets",
         f"Made with rustjoy {rustjoy.__version__} (PREPRO, NJOY2016), GROUPIE, weight 1/E",
-        "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest(),
+        "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest(), *repaired,
         *(f"MT={mt} is the sum of its parts: the original has other values" for mt in changed),
         *(f"{place} ends too early in the original: it is 0 from there on" for place in extended),
         *(f"MF={int(x[4:6])}, MT={int(x[6:])} of the original: fields that must be 0 are 0 here" for x in emptied)]), complete)

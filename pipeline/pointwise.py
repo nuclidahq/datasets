@@ -165,13 +165,18 @@ def largest_error(e, values, wanted):
     return float(error.max()), float(e[error.argmax()])
 
 
-def add_sums(found):
-    """add (n,2n), (n,n') and the nonelastic cross section, from their parts, and check them with the total"""
+def add_parts(found):
+    """add (n,2n), (n,n') and the nonelastic cross section, from their parts"""
     if N2N_MT not in found:
         found[N2N_MT] = sum_of(found, N2N_LEVELS)
     if LEVELS & found.keys():
         found[INELASTIC_MT] = sum_of(found, LEVELS)
     found[NONELASTIC_MT] = sum_of(found, NONELASTIC)
+
+
+def add_sums(found):
+    """add_parts, and check them with the total"""
+    add_parts(found)
     if ELASTIC_MT in found:
         e, total = found[TOTAL_MT]
         error, energy = largest_error(e, value_at(e, *found[ELASTIC_MT]) + found[NONELASTIC_MT][1], total)
@@ -295,6 +300,32 @@ def complete_inelastic(lines):
     return new_table(lines, INELASTIC_MT, e, wanted), True
 
 
+def complete_total(lines):
+    """(the lines, True) with the total as the sum of its parts, if BROADR did not broaden a part of it. In Sc45 of
+    ENDF/B-VII.1, the total has some points at the end of the resonances with the value at 0 K. Else (the same lines, False)"""
+    found = sections(lines, REACTIONS | NONELASTIC | N2N_LEVELS)
+    if not {TOTAL_MT, ELASTIC_MT} <= found.keys():
+        return lines, False
+    add_parts(found)
+    e, total = found[TOTAL_MT]
+    wanted = value_at(e, *found[ELASTIC_MT]) + found[NONELASTIC_MT][1]
+    if largest_error(e, wanted, total)[0] <= BALANCE:
+        return lines, False
+    return new_table(lines, TOTAL_MT, e, wanted), True
+
+
+def remove_wrong_points(lines, wanted, start: float):
+    """(the lines, the changed MT) with the value 0 for each reaction that is 0 in the original file and starts over the
+    resonances (the energy start). RECONR can write one point there, with the value of the elastic cross section: (n,2n2α) of
+    Cs135 in JEFF-3.3"""
+    empty = {mt for mt, (x, y, _) in wanted.items() if x[0] > start and not y.any()}
+    changed = [mt for mt, (_, v) in sections(lines, empty).items() if v.any()] if empty else []
+    for mt in changed:
+        e, v = sections(lines, {mt})[mt]
+        lines = new_table(lines, mt, e, np.zeros_like(v))
+    return lines, sorted(changed)
+
+
 def original_header(data: bytes) -> list[str]:
     """the first 5 text lines of an evaluation, which have a fixed form: the nuclide, laboratory, date, authors, ..."""
     lines = [line[:66].decode("ascii", "replace").replace("\ufffd", "?") for line in data.splitlines()[5:10]]
@@ -361,7 +392,12 @@ def check_endf(file: bytes) -> dict:
 
 def check_original(lines, wanted, start: float):
     """an error if a cross section at 0 K is not the same as in the original file, over the resonances (the energy start). Not the
-    total and the other sums, which RECONR makes from their parts"""
+    total and the other sums, which RECONR makes from their parts.
+
+    Returns the reactions with another value only between the end of the resonances and the next point of the original: {MT: the
+    energy of that point}. In some originals, the end of the resonances is not a point with two values, as ENDF-6 wants. NJOY
+    then goes straight from the last value of the resonances to the next point (elastic scattering of Ti48 in JEFF-3.3)"""
+    after = {}
     sums = {TOTAL_MT, NONELASTIC_MT, INELASTIC_MT, *(mt for mt, parts in SUMS.items() if parts & wanted.keys())} - {FISSION_MT}
     found = sections(lines, wanted.keys() - sums)
     for mt, (e, v) in found.items():
@@ -381,9 +417,15 @@ def check_original(lines, wanted, start: float):
         # some files have more in the parts of fission than in MT=18: RECONR takes the parts
         if mt == FISSION_MT:
             wrong = wrong[result[wrong] < value[wrong]]
+        if mt != FISSION_MT and len(wrong):
+            first = np.flatnonzero(good)[wrong]
+            if (x[first] <= start * (1 + STEP)).all():
+                after[mt] = float(x[first[-1] + 1])
+                continue
         if len(wrong):
             k = wrong[0]
             raise ValueError(f"MT={mt} is {result[k]:.4g} b at {place[k]:.6g} eV, but {value[k]:.4g} b in the original")
+    return after
 
 
 def check_data(file: bytes, lines, changed: list[int]):
@@ -477,23 +519,28 @@ def process(data: bytes, recipe, release: str) -> dict[float, Target]:
     za = round(evaluation.za)
     zai = za * 10 + evaluation.isomer
     wanted, resonances = original_cross_sections(text), highest_resonance(text)
-    targets = {}
+    targets, after = {}, {}
     # the recipe gives the data at 0 K, and the data at all the other temperatures
     for result in recipe.run(evaluation, threads=1):
         for temperature, lines in temperatures(result.to_bytes()).items():
             complete, fission = complete_fission(lines, wanted)
+            complete, empty = remove_wrong_points(complete, wanted, resonances)
+            complete, total = complete_total(complete) if temperature else (complete, False)
             files, points = json_files(cross_sections(complete), zai)
             complete, inelastic = complete_inelastic(complete)
             if not temperature:
-                check_original(complete, wanted, resonances)
+                after = check_original(complete, wanted, resonances)
             endf = endf_file(complete, data, [
                 f"Pointwise cross sections at {temperature:g} K", f"Release {release} of github.com/nuclidahq/datasets",
                 f"Made with rustjoy {rustjoy.__version__} (NJOY2016), RECONR{' and BROADR' if temperature else ''}",
                 "Not an official file of the library. SHA-256 of the original:", hashlib.sha256(data).hexdigest(),
                 *["MT=4 is the sum of its levels: BROADR lost a part of it"] * inelastic,
                 *["MT=1 and 18 have all the fission: RECONR lost a part of it"] * fission,
+                *["MT=1 is the sum of its parts: BROADR lost a part of it"] * total,
+                *(f"MT={mt} is 0, as in the original: RECONR has a wrong point" for mt in empty),
+                *(f"MT={mt} is not as the original from {resonances:.7g} to {end:.7g} eV" for mt, end in after.items()),
                 *(f"{place} ends too early in the original: it is 0 from there on" for place in extended)])
             check_endf(endf)
-            check_data(endf, lines, [INELASTIC_MT] * inelastic + [TOTAL_MT, FISSION_MT] * fission)
+            check_data(endf, lines, [INELASTIC_MT] * inelastic + [TOTAL_MT, FISSION_MT] * fission + [TOTAL_MT] * total + empty)
             targets[temperature] = Target(zai, points, {f"{nuclide(za, evaluation.isomer)}.endf": endf}, files)
     return targets

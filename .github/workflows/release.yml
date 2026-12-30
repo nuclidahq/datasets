@@ -16,10 +16,14 @@ on:
         type: choice
         required: true
         options:
+          - pointwise/endfbvii1
           - pointwise/endfbviii1
+          - pointwise/jeff33
           - pointwise/jeff40
           - pointwise/tendl2025
+          - groupwise/endfbvii1
           - groupwise/endfbviii1
+          - groupwise/jeff33
           - groupwise/jeff40
           - groupwise/tendl2025
           - decay/jeff40

@@ -142,3 +142,52 @@ def test_the_same_fission_does_not_change(cold):
     tool.check_original(lines, wanted, 1e6)
     del wanted[19]
     assert tool.complete_fission(lines, wanted) == (lines, False)
+
+
+# ---------- the corrections for older libraries ----------
+
+def test_the_end_of_the_resonances(cold):
+    """as in Ti48 of JEFF-3.3: another value is only permitted from the end of the resonances to the next point"""
+    wanted = original.cross_sections(MN55)
+    x, y, laws = wanted[103]
+    k = len(x) // 2
+    e, v = tool.sections(cold, {103})[103]
+    other = np.where((e >= x[k]) & (e < x[k + 1]), 2 * v, v)
+    wrong = tool.new_table(cold, 103, e, other)
+    assert tool.check_original(cold, wanted, x[k]) == {}
+    assert tool.check_original(wrong, wanted, x[k]) == {103: x[k + 1]}
+    for start in (x[k - 1], x[0]):
+        with pytest.raises(ValueError, match="MT=103 is .* b in the original"):
+            tool.check_original(wrong, wanted, start)
+
+
+def test_a_reaction_that_is_zero(cold):
+    """as in Cs135 of JEFF-3.3. But not if the values come from the resonances"""
+    wanted = original.cross_sections(MN55)
+    x, y, laws = wanted[103]
+    zero = {103: (x, np.zeros_like(y), laws)}
+    lines, changed = tool.remove_wrong_points(cold, zero, 0.99 * x[0])
+    assert changed == [103]
+    assert not tool.sections(lines, {103})[103][1].any()
+    assert np.array_equal(tool.sections(lines, {2})[2][1], tool.sections(cold, {2})[2][1])
+    assert tool.remove_wrong_points(cold, zero, x[-1]) == (cold, [])
+    assert tool.remove_wrong_points(cold, wanted, 0) == (cold, [])
+
+
+def test_the_total_is_the_sum_of_its_parts(cold):
+    """as in Sc45 of ENDF/B-VII.1"""
+    e, v = tool.sections(cold, {1})[1]
+    lines, changed = tool.complete_total(tool.new_table(cold, 1, e, np.where(e > 1e6, 1.2 * v, v)))
+    assert changed
+    assert tool.sections(lines, {1})[1][1] == pytest.approx(v, rel=1e-3)
+    assert tool.complete_total(cold) == (cold, False)
+
+
+def test_the_mass_of_he5():
+    lines = [f"{' 2.005000+3 0.000000+0          0          1          1          2':66s} 628 6 29    7",
+             f"{' 2.004000+3 0.000000+0          0          1          1          2':66s} 628 6 29    8",
+             f"{' 2.005000+3 0.000000+0 1.000000+0 2.000000+0 3.000000+0 4.000000+0':66s} 628 6 29    9",
+             f"{' 2.005000+3 0.000000+0          0          1          1          2':66s} 628 3 29    1"]
+    new = original.add_masses("\n".join(lines)).splitlines()
+    assert new[0] == lines[0].replace("0.000000+0", "4.969001+0")
+    assert new[1:] == lines[1:]

@@ -12,7 +12,9 @@ Cross sections:
 | Library | Targets | Scripts |
 |---|---|---|
 | ENDF/B-VIII.1 | 558 | [pointwise](libraries/pointwise/endfbviii1.py), [groupwise](libraries/groupwise/endfbviii1.py) |
+| ENDF/B-VII.1 | 423 | [pointwise](libraries/pointwise/endfbvii1.py), [groupwise](libraries/groupwise/endfbvii1.py) |
 | JEFF-4.0 | 593 | [pointwise](libraries/pointwise/jeff40.py), [groupwise](libraries/groupwise/jeff40.py) |
+| JEFF-3.3 | 562 | [pointwise](libraries/pointwise/jeff33.py), [groupwise](libraries/groupwise/jeff33.py) |
 | TENDL-2025 | 2850 | [pointwise](libraries/pointwise/tendl2025.py), [groupwise](libraries/groupwise/tendl2025.py) |
 
 - **Pointwise:** the full cross sections at 0, 293.6, 600 and 900 K, with a tolerance of 0.1 %.
@@ -193,6 +195,11 @@ NJOY loses some data for a few nuclides. It is corrected here, and the header of
   value 0 up to the highest energy. This is also done for the groupwise data.
 - Fission at high energies, if the original has more than the sum of first, second, third and fourth-chance fission, for
   example Ra223 of JEFF-4.0. MT=18 and the total have the fission of the original.
+- The total at the end of the resonances, for example Sc45 of ENDF/B-VII.1. MT=1 is the sum of its parts.
+- A wrong point in a reaction that is 0 in the original, for example (n,2n2α) of Cs135 of JEFF-3.3.
+
+Some originals have no clear end of the resonances, for example Ti48 of JEFF-3.3 at 400 keV. NJOY then has other values than the
+original up to the next point. They are not changed here, and the header gives the reaction and the energies.
 
 Groupwise, with the same steps as [NIS](https://github.com/nuclidahq/nis), which come from the processing of UKAEA for
 FISPACT-II:
@@ -270,6 +277,8 @@ The code in this repository is under the [MIT licence](LICENSE). The data is not
 | Library | Licence | Please cite |
 |---|---|---|
 | ENDF/B-VIII.1 | no licence text given by the NNDC; citation requested | [10.11578/endf/2571022](https://doi.org/10.11578/endf/2571022) |
+| ENDF/B-VII.1 | no licence text given by the NNDC; citation requested | [10.1016/j.nds.2011.11.002](https://doi.org/10.1016/j.nds.2011.11.002) |
+| JEFF-3.3 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [10.82555/bh7jn-rm903](https://doi.org/10.82555/bh7jn-rm903) |
 | JEFF-4.0 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | cross sections [10.82555/e9ajn-a3p20](https://doi.org/10.82555/e9ajn-a3p20), decay data [10.82555/tw0c6-t1386](https://doi.org/10.82555/tw0c6-t1386), yields [10.82555/trtwt-k2828](https://doi.org/10.82555/trtwt-k2828) and [10.82555/tccek-e9s26](https://doi.org/10.82555/tccek-e9s26) |
 | TENDL-2025 | no licence text found; citation requested | [10.1016/j.nds.2019.01.002](https://doi.org/10.1016/j.nds.2019.01.002) |
 
