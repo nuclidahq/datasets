@@ -446,3 +446,37 @@ def test_the_document(built, tmp_path):
     checks = json.loads((release / f"{RELEASE}-checks.json").read_text())
     assert checks["nuclides"]["Mn55"]["heating_sum"] == "passed"
     assert math.isfinite(output.stat().st_size)
+
+
+# ---------- the errors of older libraries ----------
+
+@pytest.mark.parametrize("message, note, mass", [
+    ("heatr: ***error in sixbar***awp is zero for for mt 29 particle  2005", groupwise.NO_MASS, 1),
+    ("unresr: ***error in rdunf2***energy dependent data undefined", groupwise.NO_TABLE, 0)])
+def test_a_known_error_runs_again(monkeypatch, message, note, mass):
+    """one time without the cause of the error. If the error is still there, it stops"""
+    runs, masses, error = [], [], type("Error", (Exception,), {})
+    monkeypatch.setattr(groupwise.rustjoy, "FlowError", error)
+    monkeypatch.setattr(groupwise, "add_masses", lambda text: masses.append(text) or text)
+
+    class Steps:
+        def __init__(self, good):
+            self.good = good
+
+        def replace(self, name, new):
+            assert name in groupwise.recipe(293.6).paths and not new.paths
+            return self
+
+        def run(self, evaluation, threads):
+            runs.append(1)
+            if len(runs) < self.good:
+                raise error(message)
+            return "result"
+
+    evaluation = groupwise.rustjoy.Evaluation.from_bytes(MN55.encode())
+    assert groupwise.run(Steps(2), evaluation, MN55) == ("result", [note])
+    assert len(masses) == mass
+    runs.clear()
+    with pytest.raises(ValueError, match="Error: "):
+        groupwise.run(Steps(9), evaluation, MN55)
+    assert len(runs) == 2

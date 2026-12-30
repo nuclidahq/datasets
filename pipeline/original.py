@@ -4,8 +4,11 @@ The original ENDF file: a correction of its tables before the processing, and it
 ENDF-6 wants each cross section up to the highest energy of the file. In some files, a table stops before it: (n,γ) of Nd142 in
 JEFF-4.0 stops at 30 MeV, but the file goes to 200 MeV. NJOY then loses the points of all the reactions over 30 MeV. Here, these
 tables get the value 0 up to the highest energy, as in the other files.
+
+NJOY calculates no heating if a product has no mass: He5 and He6 in C13 and O17 of JEFF-3.3. add_masses gives them their mass.
 """
 
+import re
 import warnings
 from collections.abc import Iterator
 
@@ -16,6 +19,17 @@ from . import mt5
 
 STRAIGHT = 2  # the interpolation law: straight lines between the points
 TOTAL = " 3  1"
+
+
+MASSES = {2005: 4.969001, 2006: 5.967181}  # {ZA: the mass divided by the mass of the neutron} of the nuclei with no mass
+
+
+def add_masses(file: str) -> str:
+    """the ENDF file with the mass of He5 and He6 in the products of MF=6 that have the mass 0"""
+    product = re.compile(r" 2\.00[56]000?\+3 0\.0+\+0(?: *\d+){4}")
+    return "\n".join(
+        f"{line[:11]}{mt5.endf_number(MASSES[round(mt5.number(line[:11]))])}{line[22:]}"
+        if line[70:72] == " 6" and product.fullmatch(line[:66]) else line for line in file.splitlines()) + "\n"
 
 
 def sections(lines: list[str], files: tuple[str, ...]) -> dict[str, list[str]]:
