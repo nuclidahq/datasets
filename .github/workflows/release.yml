@@ -26,8 +26,11 @@ on:
           - groupwise/jeff33
           - groupwise/jeff40
           - groupwise/tendl2025
+          - decay/jeff33
           - decay/jeff40
+          - nfy/jeff33
           - nfy/jeff40
+          - sfy/jeff33
           - sfy/jeff40
 
 permissions:
