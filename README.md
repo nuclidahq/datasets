@@ -28,8 +28,14 @@ Decay data and fission yields:
 | JEFF-4.0 | decay data | 3852 | [decay](libraries/decay/jeff40.py) |
 | JEFF-4.0 | yields, fission by neutrons | 19 | [nfy](libraries/nfy/jeff40.py) |
 | JEFF-4.0 | yields, spontaneous fission | 3 | [sfy](libraries/sfy/jeff40.py) |
+| JEFF-3.3 | decay data | 3852 | [decay](libraries/decay/jeff33.py) |
+| JEFF-3.3 | yields, fission by neutrons | 19 | [nfy](libraries/nfy/jeff33.py) |
+| JEFF-3.3 | yields, spontaneous fission | 3 | [sfy](libraries/sfy/jeff33.py) |
 
 These files have the values of the library, with no processing. They are checked, and written in other formats.
+
+JEFF-3.3 and JEFF-4.0 have almost the same data here. The differences are in the decay data of 10 nuclides (Rb93, Y96, Y96m, Y99,
+Tc99, Tc103, Tc108, I138, Cs142 and Am242) and in the yields of U233, U235, Pu239 and Pu241 for thermal neutrons. The yields of spontaneous fission are the same.
 
 ## Download
 
@@ -278,7 +284,7 @@ The code in this repository is under the [MIT licence](LICENSE). The data is not
 |---|---|---|
 | ENDF/B-VIII.1 | no licence text given by the NNDC; citation requested | [10.11578/endf/2571022](https://doi.org/10.11578/endf/2571022) |
 | ENDF/B-VII.1 | no licence text given by the NNDC; citation requested | [10.1016/j.nds.2011.11.002](https://doi.org/10.1016/j.nds.2011.11.002) |
-| JEFF-3.3 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [10.82555/bh7jn-rm903](https://doi.org/10.82555/bh7jn-rm903) |
+| JEFF-3.3 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | cross sections [10.82555/bh7jn-rm903](https://doi.org/10.82555/bh7jn-rm903), decay data [10.82555/qfhqd-s0y84](https://doi.org/10.82555/qfhqd-s0y84), yields [10.82555/nhfqy-hvz09](https://doi.org/10.82555/nhfqy-hvz09) |
 | JEFF-4.0 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | cross sections [10.82555/e9ajn-a3p20](https://doi.org/10.82555/e9ajn-a3p20), decay data [10.82555/tw0c6-t1386](https://doi.org/10.82555/tw0c6-t1386), yields [10.82555/trtwt-k2828](https://doi.org/10.82555/trtwt-k2828) and [10.82555/tccek-e9s26](https://doi.org/10.82555/tccek-e9s26) |
 | TENDL-2025 | no licence text found; citation requested | [10.1016/j.nds.2019.01.002](https://doi.org/10.1016/j.nds.2019.01.002) |
 
